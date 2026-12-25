@@ -46,6 +46,7 @@ services:
     volumes:
       - sdrpp-build:/src/build
     command: /src/scripts/run-sdrpp-e2e.sh
+    profiles: ["e2e"]
     restart: "no"
 
 volumes:
