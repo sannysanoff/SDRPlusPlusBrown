@@ -67,9 +67,12 @@ class CaptureValidationTest(unittest.TestCase):
         self.capture = load_capture()
 
     def test_setup_response_must_be_ok(self):
-        with self.assertRaises(RuntimeError):
-            self.capture.expect_ok({"status": "failed"}, "set filename")
+        for response in ({}, {"status": "failed"}, {"error": "cannot open"}):
+            with self.subTest(response=response):
+                with self.assertRaises(RuntimeError):
+                    self.capture.expect_ok(response, "set filename")
         self.capture.expect_ok({"status": "ok"}, "set filename")
+        self.capture.expect_ok("ok", "source selection")
 
     def test_start_response_must_request_playback(self):
         with self.assertRaises(RuntimeError):

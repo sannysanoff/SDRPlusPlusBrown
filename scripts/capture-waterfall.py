@@ -65,7 +65,7 @@ def audio_sample_count():
 
 def expect_ok(response, label):
     if isinstance(response, dict):
-        if "error" in response or response.get("status", "ok") != "ok":
+        if response.get("status") != "ok":
             raise RuntimeError(f"{label} failed: {response}")
     elif response != "ok":
         raise RuntimeError(f"{label} failed: {response!r}")
