@@ -1,0 +1,16 @@
+{
+  "frequency": 0.0,
+  "sampleRate": 32000.0,
+  "source": "file_source",
+  "modulesDirectory": "/src/build/root_dev/inst/lib/sdrpp/plugins",
+  "resourcesDirectory": "/src/build/root_dev/inst/share/sdrpp",
+  "moduleInstances": {
+    "File Source": {"module": "file_source", "enabled": true},
+    "Radio": {"module": "radio", "enabled": true},
+    "NullAudioSink": {"module": "null_audio_sink", "enabled": true}
+  },
+  "streams": {
+    "Radio": {"muted": false, "sink": "NullAudioSink", "volume": 1.0}
+  },
+  "vfoOffsets": {"Radio": 0.0}
+}

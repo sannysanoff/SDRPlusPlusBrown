@@ -1,0 +1,54 @@
+name: sdrpp-dev
+
+services:
+  build:
+    build:
+      context: .
+      dockerfile: docker/sdrpp.Dockerfile
+    image: sdrpp-dev:latest
+    command: /src/scripts/build-sdrpp.sh
+    volumes:
+      - sdrpp-build:/src/build
+    restart: "no"
+
+  sdrpp:
+    image: sdrpp-dev:latest
+    command: /src/scripts/start-sdrpp.sh
+    depends_on:
+      build:
+        condition: service_completed_successfully
+    environment:
+      SDRPP_HTTP_PORT: "8085"
+      SDRPP_DISPLAY: ":99"
+    volumes:
+      - sdrpp-build:/src/build
+      - sdrpp-config:/config
+      - sdrpp-captures:/captures
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import os,urllib.request; urllib.request.urlopen('http://localhost:'+os.environ['SDRPP_HTTP_PORT']+'/status', timeout=2)"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  e2e:
+    image: sdrpp-dev:latest
+    depends_on:
+      build:
+        condition: service_completed_successfully
+    environment:
+      SDRPP_DISPLAY: ":99"
+    volumes:
+      - sdrpp-build:/src/build
+    command: /src/scripts/run-sdrpp-e2e.sh
+    restart: "no"
+
+volumes:
+  sdrpp-build:
+  sdrpp-config:
+  sdrpp-captures:

@@ -1,0 +1,7 @@
+build/
+root_dev/
+.git/
+.ccache/
+**/__pycache__/
+*.pyc
+*.log
