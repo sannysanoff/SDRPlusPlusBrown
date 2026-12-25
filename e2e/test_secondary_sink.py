@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-E2E Test: Secondary Stream Sink Selection (Issue #108)
+E2E Test: Secondary Stream Sink Selection
 
-Reproduces the workflow from issue #108:
+Reproduces the secondary-stream workflow:
 1. Start SDR playback with Radio routed to an audio sink.
 2. Add a secondary stream for Radio ("Radio__1").
 3. Change the secondary stream's sink across available audio sinks and let UI frames render.
@@ -77,7 +77,7 @@ def test_secondary_sink_switching():
             return False
 
         # Start file playback
-        resp = http_post(ctx.base_url, "/proc/source/type", {"value": "File"})
+        resp = http_post(ctx.base_url, "/proc/source/type", "File")
         ok, msg = assert_response_ok(resp, "POST /proc/source/type")
         if not ok:
             stats.test_fail("test_secondary_sink_switching", msg)
@@ -112,7 +112,7 @@ def test_secondary_sink_switching():
             stats.test_fail("test_secondary_sink_switching", "SDR++ did not enter playing state")
             return False
 
-        # Step 2 (#108): Add secondary stream for Radio while Radio is playing
+        # Step 2: Add secondary stream for Radio while Radio is playing
         add_resp = http_post(ctx.base_url, "/sink/add_secondary", {"stream": "Radio"})
         ok, msg = assert_response_ok(add_resp, "add secondary stream")
         if not ok:
@@ -129,7 +129,7 @@ def test_secondary_sink_switching():
             stats.test_fail("test_secondary_sink_switching", f"Secondary stream not running: {streams}")
             return False
 
-        # Step 3 (#108): Select Audio (and every other registered sink) on the secondary stream
+        # Step 3: Select Audio (and every other registered sink) on the secondary stream
         # and let UI frames call stream->sink->menuHandler() without crashing.
         tested = []
         for target_sink in [s for s in available_sinks if s != "None"] + ["None", primary_sink]:
@@ -170,7 +170,7 @@ def test_secondary_sink_switching():
 if __name__ == "__main__":
     if not STATS_MODE:
         stats.verbose = True
-        stats.section("Secondary Stream Sink Selection (#108)")
+        stats.section("Secondary Stream Sink Selection")
 
     ok = test_secondary_sink_switching()
     stats.final_summary(1, 1 if ok else 0, 0 if ok else 1)

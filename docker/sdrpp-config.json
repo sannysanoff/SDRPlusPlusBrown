@@ -1,7 +1,7 @@
 {
   "frequency": 0.0,
   "sampleRate": 32000.0,
-  "source": "file_source",
+  "source": "File",
   "modulesDirectory": "/src/build/root_dev/inst/lib/sdrpp/plugins",
   "resourcesDirectory": "/src/build/root_dev/inst/share/sdrpp",
   "moduleInstances": {

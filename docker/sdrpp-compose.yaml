@@ -30,7 +30,7 @@ services:
         - CMD
         - python3
         - -c
-        - "import os,urllib.request; urllib.request.urlopen('http://localhost:'+os.environ['SDRPP_HTTP_PORT']+'/status', timeout=2)"
+        - "import json,os,urllib.request; s=json.load(urllib.request.urlopen('http://localhost:'+os.environ['SDRPP_HTTP_PORT']+'/status', timeout=2)); raise SystemExit(0 if all(s.get(k) is True for k in ('ready','httpListening','mainLoopStarted')) else 1)"
       interval: 5s
       timeout: 5s
       retries: 12
