@@ -3,7 +3,7 @@ name: sdrpp-dev
 services:
   build:
     build:
-      context: .
+      context: ..
       dockerfile: docker/sdrpp.Dockerfile
     image: sdrpp-dev:latest
     command: /src/scripts/build-sdrpp.sh
