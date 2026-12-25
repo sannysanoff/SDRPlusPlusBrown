@@ -108,10 +108,14 @@ def _check_decode_and_lifecycle():
             return False
 
         # Start File Source playback and center Radiosonde Decoder VFO at 0 Hz
-        http_post(ctx.base_url, "/proc/source/type", "File")
+        resp = http_post(ctx.base_url, "/proc/source/type", "File")
+        ok, msg = assert_response_ok(resp, "POST /proc/source/type", require_status=True)
+        if not ok:
+            stats.test_fail("test_radiosonde_decode", msg)
+            return False
         ctx.sleep(0.2)
         resp = ctx.module_cmd("File Source", "set_filename", test_file)
-        ok, msg = assert_response_ok(resp, "set_filename")
+        ok, msg = assert_response_ok(resp, "set_filename", require_status=True)
         if not ok:
             stats.test_fail("test_radiosonde_decode", msg)
             return False
@@ -211,5 +215,13 @@ if __name__ == "__main__":
         stats.section("Testing Issue #103: Radiosonde Decoder")
 
     result = test_radiosonde_decoder()
-    stats.final_summary(1, 1 if result else 0, 0 if result else 1)
+    cases = stats.results
+    if cases:
+        total = len(cases)
+        passed = sum(r["status"] == "PASS" for r in cases)
+        failed = sum(r["status"] not in ("PASS", "SKIP") for r in cases)
+        skipped = sum(r["status"] == "SKIP" for r in cases)
+        stats.final_summary(total, passed, failed, skipped)
+    else:
+        stats.final_summary(1, 1 if result else 0, 0 if result else 1)
     sys.exit(0 if result else 1)

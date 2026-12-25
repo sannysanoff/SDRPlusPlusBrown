@@ -36,6 +36,7 @@ import time
 import shutil
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Callable, TextIO
+import urllib.error
 import urllib.request
 
 
@@ -260,11 +261,21 @@ def parse_response(raw: bytes) -> Any:
     """
     text = raw.decode(errors='replace').strip()
     if not text:
-        return {"status": "ok"}
+        return {"error": "empty response"}
     try:
         return json.loads(text)
     except json.JSONDecodeError:
         return {"status": text}
+
+
+def parse_http_error(error, path, write):
+    response = parse_response(error.read())
+    if isinstance(response, dict) and "error" in response:
+        return response
+    if write and path.startswith("/proc/"):
+        return {"error": f"procfs write failed: {response}"}
+    status = response.get("status") if isinstance(response, dict) else str(response)
+    return {"error": f"HTTP {error.code}: {status}"}
 
 
 def http_get(base_url: str, path: str, timeout: float = 5.0) -> Dict:
@@ -274,9 +285,10 @@ def http_get(base_url: str, path: str, timeout: float = 5.0) -> Dict:
         req = urllib.request.Request(url)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return parse_response(resp.read())
+    except urllib.error.HTTPError as e:
+        return parse_http_error(e, path, write=False)
     except Exception as e:
         return {"error": str(e)}
-
 
 def http_post(base_url: str, path: str, json_data: Optional[Any] = None, timeout: float = 5.0) -> Dict:
     """Make HTTP POST request to SDR++ debug API."""
@@ -292,10 +304,17 @@ def http_post(base_url: str, path: str, json_data: Optional[Any] = None, timeout
     req = urllib.request.Request(url, data=data, headers={'Content-Type': content_type})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return parse_response(resp.read())
+            response = parse_response(resp.read())
+    except urllib.error.HTTPError as e:
+        return parse_http_error(e, path, write=True)
     except Exception as e:
         return {"error": str(e)}
 
+    if path.startswith("/proc/") and (
+        not isinstance(response, dict) or (response.get("status") != "ok" and "error" not in response)
+    ):
+        response = {"error": f"procfs write failed: {response}"}
+    return response
 
 def module_cmd(base_url: str, instance_name: str, cmd: str, args: str = "", timeout: float = 5.0) -> Dict:
     """Execute a command on a module instance."""
@@ -592,15 +611,26 @@ class SDRPPTestContext:
 # Assertion Helpers
 # =============================================================================
 
-def assert_response_ok(resp: Dict, message: str = "Operation") -> tuple:
+def assert_response_ok(resp: Dict, message: str = "Operation", require_status: bool = False) -> tuple:
     """Check if response contains error.
-    
+
     Returns:
         (success: bool, error_message: str)
     """
     if "error" in resp:
         return False, f"{message} failed: {resp['error']}"
+    if require_status and resp.get("status") != "ok":
+        return False, f"{message} failed: expected status=ok, got {resp}"
     return True, ""
+
+
+def parse_sample_count(response: Dict) -> int:
+    if not isinstance(response, dict) or "error" in response:
+        raise ValueError(f"invalid sample response: {response}")
+    samples = response.get("samples")
+    if isinstance(samples, bool) or not isinstance(samples, int) or samples < 0:
+        raise ValueError(f"invalid sample count: {samples!r}")
+    return samples
 
 
 def assert_field_equals(resp: Dict, field: str, expected: Any, message: str = "Field") -> tuple:
@@ -654,8 +684,7 @@ def run_single_test_file(test_file: Path, verbose: bool = False) -> Dict[str, An
         output = proc.stdout + proc.stderr
         
         # Parse machine-readable output
-        test_start_pattern = re.compile(r'^TEST_START\|(.+)$', re.MULTILINE)
-        test_result_pattern = re.compile(r'^TEST_RESULT\|([^|]+)\|([^|]+)\|(.*)$', re.MULTILINE)
+        test_result_pattern = re.compile(r'^(?:\[[^\]\r\n]+\] )?TEST_RESULT\|([^|]+)\|([^|]+)\|(.*)$', re.MULTILINE)
         summary_pattern = re.compile(r'^SUMMARY\|total=(\d+)\|passed=(\d+)\|failed=(\d+)(?:\|skipped=(\d+))?$', re.MULTILINE)
         
         # Find all test results
@@ -678,15 +707,71 @@ def run_single_test_file(test_file: Path, verbose: bool = False) -> Dict[str, An
                 "message": message
             })
         
-        # If no machine-readable output, check exit code
-        if result["total"] == 0:
+        summaries = list(summary_pattern.finditer(output))
+        summary = summaries[-1] if summaries else None
+        emitted = (result["total"], result["passed"], result["failed"], result["skipped"])
+        expected = None
+        if summary is not None:
+            expected = (
+                int(summary.group(1)), int(summary.group(2)), int(summary.group(3)),
+                int(summary.group(4) or 0),
+            )
+
+        pending_starts = {}
+        event_pattern = re.compile(r'^(?:\[[^\]\r\n]+\] )?TEST_(START|RESULT)\|([^|\r\n]+)', re.MULTILINE)
+        for event in event_pattern.finditer(output):
+            event_type, test_name = event.groups()
+            if event_type == "START":
+                pending_starts[test_name] = pending_starts.get(test_name, 0) + 1
+            elif pending_starts.get(test_name, 0) > 0:
+                pending_starts[test_name] -= 1
+
+        added_failure = False
+        for test_name, count in pending_starts.items():
+            has_child_results = any(test["name"] != test_name for test in result["tests"])
+            if test_name == Path(test_file).stem and has_child_results:
+                continue
+            for _ in range(count):
+                result["total"] += 1
+                result["failed"] += 1
+                added_failure = True
+                result["tests"].append({
+                    "name": test_name, "status": "FAIL",
+                    "message": "test started without a final result",
+                })
+        if result["total"] == 0 and not added_failure:
             result["total"] = 1
-            if proc.returncode == 0:
-                result["passed"] = 1
-                result["tests"].append({"name": "script", "status": "PASS"})
-            else:
-                result["failed"] = 1
-                result["tests"].append({"name": "script", "status": "FAIL", "exit_code": proc.returncode})
+            result["failed"] = 1
+            added_failure = True
+            result["tests"].append({
+                "name": "no tests", "status": "FAIL",
+                "message": "child completed without any test results",
+            })
+
+        if proc.returncode != 0:
+            ordinary_failure = emitted[2] > 0
+            if not added_failure and not ordinary_failure:
+                result["total"] += 1
+                result["failed"] += 1
+                result["tests"].append({
+                    "name": "script", "status": "FAIL", "exit_code": proc.returncode,
+                    "message": "child exited nonzero after partial results",
+                })
+        elif not added_failure:
+            if summary is None:
+                result["total"] += 1
+                result["failed"] += 1
+                result["tests"].append({
+                    "name": "unfinished", "status": "FAIL",
+                    "message": "child exited without a final summary",
+                })
+            elif expected != emitted:
+                result["total"] += 1
+                result["failed"] += 1
+                result["tests"].append({
+                    "name": "summary mismatch", "status": "FAIL",
+                    "message": f"summary counts {expected} do not match parsed counts {emitted}",
+                })
         
         # Store output for verbose mode
         result["output"] = output if verbose else ""
@@ -706,6 +791,7 @@ def run_single_test_file(test_file: Path, verbose: bool = False) -> Dict[str, An
 REDUCED_BUILD_TESTS = (
     "test_frequency_manager.py",
     "test_frequency_manager_tetra.py",
+    "test_input_contract.py",
     "test_lsb_startup.py",
     "test_tetra_demodulator.py",
     "test_tetra_shared_sink.py",

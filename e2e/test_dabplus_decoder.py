@@ -172,7 +172,7 @@ def test_dab_as_radio_mode():
             return False
 
         resp = ctx.module_cmd("File Source", "set_filename", RECORDING)
-        ok, msg = assert_response_ok(resp, "set_filename")
+        ok, msg = assert_response_ok(resp, "set_filename", require_status=True)
         if not ok:
             stats.test_fail("test_dab_as_radio_mode", msg)
             return False

@@ -33,6 +33,7 @@ import sys
 import time
 
 from e2e_common import (
+    assert_response_ok,
     SDRPPTestContext, get_base_config, stats, http_get, http_post,
 )
 
@@ -102,9 +103,17 @@ def run_fixture(fixture_path, seconds, enabled=True, decay=1.0):
             json.dump({"path": fixture_path}, f)
         if not ctx.start():
             return None
-        http_post(ctx.base_url, "/proc/source/type", "File")
+        resp = http_post(ctx.base_url, "/proc/source/type", "File")
+        ok, msg = assert_response_ok(resp, "POST /proc/source/type", require_status=True)
+        if not ok:
+            stats.test_fail("test_vowel_squelch", msg)
+            return None
         ctx.sleep(0.3)
-        http_post(ctx.base_url, "/proc/source/filename", fixture_path)
+        resp = http_post(ctx.base_url, "/proc/source/filename", fixture_path)
+        ok, msg = assert_response_ok(resp, "POST /proc/source/filename", require_status=True)
+        if not ok:
+            stats.test_fail("test_vowel_squelch", msg)
+            return None
         ctx.sleep(0.3)
         # start playback and begin polling at once: the sample times then follow the file, not the app
         http_get(ctx.base_url, "/sdr/start")

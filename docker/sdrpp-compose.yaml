@@ -6,9 +6,21 @@ services:
       context: ..
       dockerfile: docker/sdrpp.Dockerfile
     image: sdrpp-dev:latest
-    command: /src/scripts/build-sdrpp.sh
+    command: /src/scripts/build-sdrpp.sh /artifacts/runtime
     volumes:
-      - sdrpp-build:/src/build
+      - sdrpp-build-runtime:/src/work
+      - sdrpp-build-lock:/var/lock
+      - sdrpp-runtime:/artifacts/runtime
+    restart: "no"
+
+  build-e2e:
+    image: sdrpp-dev:latest
+    command: /src/scripts/build-sdrpp.sh /artifacts/e2e
+    volumes:
+      - sdrpp-build-e2e:/src/work
+      - sdrpp-build-lock:/var/lock
+      - sdrpp-e2e:/artifacts/e2e
+    profiles: ["e2e"]
     restart: "no"
 
   sdrpp:
@@ -21,7 +33,10 @@ services:
       SDRPP_HTTP_PORT: "8085"
       SDRPP_DISPLAY: ":99"
     volumes:
-      - sdrpp-build:/src/build
+      - type: volume
+        source: sdrpp-runtime
+        target: /src/build
+        read_only: true
       - sdrpp-config:/config
       - sdrpp-captures:/captures
     restart: unless-stopped
@@ -39,17 +54,24 @@ services:
   e2e:
     image: sdrpp-dev:latest
     depends_on:
-      build:
+      build-e2e:
         condition: service_completed_successfully
     environment:
       SDRPP_DISPLAY: ":99"
     volumes:
-      - sdrpp-build:/src/build
+      - type: volume
+        source: sdrpp-e2e
+        target: /src/build
+        read_only: true
     command: /src/scripts/run-sdrpp-e2e.sh
     profiles: ["e2e"]
     restart: "no"
 
 volumes:
-  sdrpp-build:
+  sdrpp-build-runtime:
+  sdrpp-build-e2e:
+  sdrpp-build-lock:
+  sdrpp-runtime:
+  sdrpp-e2e:
   sdrpp-config:
   sdrpp-captures:

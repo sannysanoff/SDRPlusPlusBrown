@@ -22,6 +22,7 @@ from e2e_common import (
     get_base_config,
     http_get,
     http_post,
+    parse_sample_count,
     stats,
     wait_for_playing,
 )
@@ -98,13 +99,13 @@ def run_sink_case(sink_name, inst_name, mod_name, idx, test_file):
 
         ctx.sleep(0.3)
         resp = http_post(ctx.base_url, "/proc/source/type", "File")
-        ok, msg = assert_response_ok(resp, "POST /proc/source/type")
+        ok, msg = assert_response_ok(resp, "POST /proc/source/type", require_status=True)
         if not ok:
             stats.test_fail(case_name, msg)
             return False
         ctx.sleep(0.2)
         resp = ctx.module_cmd("File Source", "set_filename", test_file)
-        ok, msg = assert_response_ok(resp, "set_filename")
+        ok, msg = assert_response_ok(resp, "set_filename", require_status=True)
         if not ok:
             stats.test_fail(case_name, msg)
             return False
@@ -148,7 +149,11 @@ def run_sink_case(sink_name, inst_name, mod_name, idx, test_file):
 
         samples1 = None
         if sink_name == "NullAudioSink":
-            samples1 = ctx.module_cmd("NullAudioSink", "get_samples").get("samples", 0)
+            try:
+                samples1 = parse_sample_count(ctx.module_cmd("NullAudioSink", "get_samples"))
+            except ValueError as error:
+                stats.test_fail(case_name, str(error))
+                return False
 
         ctx.sleep(1.0)
         fft2 = get_fft_count(ctx.base_url)
@@ -160,12 +165,43 @@ def run_sink_case(sink_name, inst_name, mod_name, idx, test_file):
             return False
 
         if sink_name == "NullAudioSink":
-            samples2 = ctx.module_cmd("NullAudioSink", "get_samples").get("samples", 0)
-            if samples2 <= samples1:
+            try:
+                samples2 = parse_sample_count(ctx.module_cmd("NullAudioSink", "get_samples"))
+            except ValueError as error:
+                stats.test_fail(case_name, str(error))
+                return False
+            if samples1 is None or samples2 <= samples1:
                 stats.test_fail(
                     case_name,
                     f"Audio stream stalled on NullAudioSink: {samples1} -> {samples2}",
                 )
+                return False
+
+        if sink_name == "NullAudioSink":
+            for stream_name in ("Radio", "TETRA Demodulator"):
+                selected = ctx.module_cmd("NullAudioSink", "select", stream_name)
+                ok, msg = assert_response_ok(selected, f"select NullAudioSink for {stream_name}", require_status=True)
+                if not ok:
+                    stats.test_fail(case_name, msg)
+                    return False
+                try:
+                    selected_samples = parse_sample_count(ctx.module_cmd("NullAudioSink", "get_samples"))
+                except ValueError as error:
+                    stats.test_fail(case_name, f"{stream_name}: {error}")
+                    return False
+            replaced = http_post(
+                ctx.base_url,
+                "/sink/select",
+                {"stream": "TETRA Demodulator", "sink": "None"},
+            )
+            ok, msg = assert_response_ok(replaced, "replace TETRA NullAudioSink", require_status=True)
+            if not ok:
+                stats.test_fail(case_name, msg)
+                return False
+            ctx.sleep(0.2)
+            expired = ctx.module_cmd("NullAudioSink", "get_samples")
+            if expired.get("error") != "uninitialized" or "samples" in expired:
+                stats.test_fail(case_name, f"replaced sink retained a sample measurement: {expired}")
                 return False
 
         tetra_st = ctx.module_cmd("TETRA Demodulator", "get_status")
@@ -222,7 +258,7 @@ if __name__ == "__main__":
         stats.section("Radio + TETRA shared audio sink and macOS fixes")
 
     result = test_tetra_shared_sink()
-    cases = [r for r in stats.results if r["name"].startswith("test_tetra_shared_sink_")]
+    cases = stats.results
     if cases:
         total = len(cases)
         passed = sum(r["status"] == "PASS" for r in cases)

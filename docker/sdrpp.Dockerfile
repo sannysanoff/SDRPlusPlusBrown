@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     psmisc \
     python3 \
     unzip \
+    util-linux \
     xvfb \
     x11-utils \
     xauth \

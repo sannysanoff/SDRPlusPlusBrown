@@ -12,6 +12,9 @@
 #include <atomic>
 #include <thread>
 #include <chrono>
+#include <memory>
+#include <map>
+#include <mutex>
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -25,13 +28,18 @@ SDRPP_MOD_INFO{
 
 ConfigManager config;
 
-class NullAudioSink : public SinkManager::Sink {
-public:
+struct NullAudioSinkState {
     std::atomic<int64_t> totalSamples{0};
     std::atomic<float> currentSampleRate{48000.0f};
+};
+
+class NullAudioSink : public SinkManager::Sink {
+public:
+    std::shared_ptr<NullAudioSinkState> state;
     std::string streamName;
 
-    NullAudioSink(SinkManager::Stream* stream, std::string streamName) {
+    NullAudioSink(SinkManager::Stream* stream, std::string streamName)
+        : state(std::make_shared<NullAudioSinkState>()), ns(&state->totalSamples) {
         _stream = stream;
         this->streamName = streamName;
         ns.init(stream->sinkOut);
@@ -45,24 +53,24 @@ public:
 
     void start() {
         if (running) { return; }
-        currentSampleRate = _stream->getSampleRate();
-        totalSamples = 0;
+        state->currentSampleRate = _stream->getSampleRate();
+        state->totalSamples = 0;
         ns.start();
         running = true;
-        flog::info("NullAudioSink started at {} Hz", (float)currentSampleRate);
+        flog::info("NullAudioSink started at {} Hz", (float)state->currentSampleRate.load());
     }
 
     void stop() {
         if (!running) { return; }
         ns.stop();
         running = false;
-        flog::info("NullAudioSink stopped. Total samples: {}", (int64_t)totalSamples);
+        flog::info("NullAudioSink stopped. Total samples: {}", (int64_t)state->totalSamples.load());
     }
 
     void menuHandler() {
         ImGui::Text("Null Audio Sink (Test)");
-        ImGui::Text("Sample rate: %.0f Hz", (float)currentSampleRate.load());
-        ImGui::Text("Total samples: %lld", (long long)totalSamples.load());
+        ImGui::Text("Sample rate: %.0f Hz", (float)state->currentSampleRate.load());
+        ImGui::Text("Total samples: %lld", (long long)state->totalSamples.load());
         if (running) {
             ImGui::Text("Status: RUNNING");
         } else {
@@ -91,7 +99,7 @@ private:
         }
     };
 
-    CountingNull ns{&totalSamples};
+    CountingNull ns;
     bool running = false;
 };
 
@@ -107,28 +115,31 @@ public:
         // Register procfs endpoints for control and monitoring
         httpdebug::procfs::registerEndpoint("/null_audio_sink/samples", 
             [this]() -> std::string {
-                if (sink) {
-                    return std::to_string((long long)sink->totalSamples.load());
+                auto state = getSinkState();
+                if (state) {
+                    return std::to_string((long long)state->totalSamples.load());
                 }
-                return "0";
+                return "uninitialized";
             }, 
             nullptr, 
             httpdebug::procfs::Type::Int);
         
         httpdebug::procfs::registerEndpoint("/null_audio_sink/sample_rate",
             [this]() -> std::string {
-                if (sink) {
-                    return std::to_string((double)sink->currentSampleRate.load());
+                auto state = getSinkState();
+                if (state) {
+                    return std::to_string((double)state->currentSampleRate.load());
                 }
-                return "48000";
+                return "uninitialized";
             },
             nullptr,
             httpdebug::procfs::Type::Float);
         
         httpdebug::procfs::registerEndpoint("/null_audio_sink/status",
             [this]() -> std::string {
-                if (sink) {
-                    return sink->totalSamples.load() > 0 ? "active" : "idle";
+                auto state = getSinkState();
+                if (state) {
+                    return state->totalSamples.load() > 0 ? "active" : "idle";
                 }
                 return "uninitialized";
             },
@@ -138,7 +149,8 @@ public:
         httpdebug::procfs::registerEndpoint("/null_audio_sink/select",
             [this]() -> std::string {
                 // GET returns current stream info
-                return "{\"stream\":\"" + selectedStream + "\", \"selected\":" + (selectedStream.empty() ? "false" : "true") + "}";
+                std::string selected = getSelectedStream();
+                return "{\"stream\":\"" + selected + "\", \"selected\":" + (selected.empty() ? "false" : "true") + "}";
             },
             [this](const std::string& val) {
                 // POST: set sink for the specified stream
@@ -152,8 +164,7 @@ public:
                 }
                 if (!streamName.empty()) {
                     flog::info("NullAudioSink: selecting for stream '{}'", streamName);
-                    sigpath::sinkManager.setStreamSink(streamName, "NullAudioSink");
-                    selectedStream = streamName;
+                    selectStream(streamName);
                 }
             },
             httpdebug::procfs::Type::String);
@@ -193,22 +204,23 @@ public:
             }
             if (!streamName.empty()) {
                 flog::info("NullAudioSink: selecting for stream '{}'", streamName);
-                sigpath::sinkManager.setStreamSink(streamName, "NullAudioSink");
-                selectedStream = streamName;
+                selectStream(streamName);
                 return "{\"status\": \"ok\", \"stream\": \"" + streamName + "\"}";
             }
             return "{\"error\": \"no stream available\"}";
         }
         if (cmd == "get_samples") {
-            if (sink) {
-                return "{\"samples\": " + std::to_string((long long)sink->totalSamples.load()) + "}";
+            auto state = getSinkState();
+            if (state) {
+                return "{\"samples\": " + std::to_string((long long)state->totalSamples.load()) + "}";
             }
-            return "{\"samples\": 0}";
+            return "{\"error\": \"uninitialized\"}";
         }
         if (cmd == "get_status") {
-            if (sink) {
-                std::string status = sink->totalSamples.load() > 0 ? "active" : "idle";
-                return "{\"status\": \"" + status + "\", \"samples\": " + std::to_string((long long)sink->totalSamples.load()) + ", \"sample_rate\": " + std::to_string((double)sink->currentSampleRate.load()) + "}";
+            auto state = getSinkState();
+            if (state) {
+                std::string status = state->totalSamples.load() > 0 ? "active" : "idle";
+                return "{\"status\": \"" + status + "\", \"samples\": " + std::to_string((long long)state->totalSamples.load()) + ", \"sample_rate\": " + std::to_string((double)state->currentSampleRate.load()) + "}";
             }
             return "{\"status\": \"uninitialized\"}";
         }
@@ -219,16 +231,38 @@ private:
     static SinkManager::Sink* create_sink(SinkManager::Stream* stream, std::string streamName, void* ctx) {
         auto module = (NullAudioSinkModule*)ctx;
         auto sink = new NullAudioSink(stream, streamName);
-        module->sink = sink;
-        module->selectedStream = streamName;
+        {
+            std::lock_guard<std::mutex> lock(module->stateMutex);
+            module->sinkStates[streamName] = sink->state;
+            module->selectedStream = streamName;
+        }
         return sink;
+    }
+
+    void selectStream(const std::string& streamName) {
+        sigpath::sinkManager.setStreamSink(streamName, "NullAudioSink");
+        std::lock_guard<std::mutex> lock(stateMutex);
+        selectedStream = streamName;
+    }
+
+    std::string getSelectedStream() {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        return selectedStream;
+    }
+
+    std::shared_ptr<NullAudioSinkState> getSinkState() {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if (selectedStream.empty()) { return nullptr; }
+        auto state = sinkStates.find(selectedStream);
+        return state == sinkStates.end() ? nullptr : state->second.lock();
     }
 
     std::string name;
     std::string selectedStream;
     bool enabled = true;
     SinkManager::SinkProvider provider;
-    NullAudioSink* sink = nullptr;
+    std::map<std::string, std::weak_ptr<NullAudioSinkState>> sinkStates;
+    std::mutex stateMutex;
 };
 
 MOD_EXPORT void _INIT_() {

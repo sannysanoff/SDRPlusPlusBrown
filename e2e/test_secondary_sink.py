@@ -78,13 +78,13 @@ def test_secondary_sink_switching():
 
         # Start file playback
         resp = http_post(ctx.base_url, "/proc/source/type", "File")
-        ok, msg = assert_response_ok(resp, "POST /proc/source/type")
+        ok, msg = assert_response_ok(resp, "POST /proc/source/type", require_status=True)
         if not ok:
             stats.test_fail("test_secondary_sink_switching", msg)
             return False
 
         resp = module_cmd(ctx.base_url, "File Source", "set_filename", TEST_FILE)
-        ok, msg = assert_response_ok(resp, "File Source set_filename")
+        ok, msg = assert_response_ok(resp, "File Source set_filename", require_status=True)
         if not ok:
             stats.test_fail("test_secondary_sink_switching", msg)
             return False

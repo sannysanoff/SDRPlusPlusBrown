@@ -46,13 +46,11 @@ def read_count(path):
     value = request(path)
     if isinstance(value, dict):
         value = value.get("samples", value.get("value"))
-    try:
-        count = int(value)
-    except (TypeError, ValueError) as error:
-        raise RuntimeError(f"invalid count from {path}: {value!r}") from error
-    if count < 0:
-        raise RuntimeError(f"negative count from {path}: {count}")
-    return count
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise RuntimeError(f"invalid count from {path}: {value!r}")
+    if value < 0:
+        raise RuntimeError(f"negative count from {path}: {value}")
+    return value
 
 
 def fft_count():
@@ -61,6 +59,42 @@ def fft_count():
 
 def audio_sample_count():
     return read_count("/proc/null_audio_sink/samples")
+
+
+def file_source_status():
+    return request("/module/File%20Source/command", {"cmd": "get_status"})
+
+
+def validate_file_source_status(response, expected):
+    if not isinstance(response, dict) or response.get("status") != "ok":
+        raise RuntimeError(f"File Source status failed: {response}")
+    if response.get("filename") != expected or response.get("valid") is not True or response.get("running") is not True:
+        raise RuntimeError(f"File Source is not playing the requested input: {response}")
+    samples = response.get("samples_read")
+    if isinstance(samples, bool) or not isinstance(samples, int) or samples < 0:
+        raise RuntimeError(f"invalid File Source sample count: {samples!r}")
+    return samples
+
+
+def wait_for_file_source(expected):
+    deadline = time.monotonic() + 10
+    last_error = None
+    while True:
+        try:
+            return validate_file_source_status(file_source_status(), expected)
+        except RuntimeError as error:
+            last_error = error
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"File Source did not start the requested input: {last_error}")
+        time.sleep(0.1)
+
+
+def validate_stream():
+    response = request("/streams")
+    streams = response.get("streams", []) if isinstance(response, dict) else []
+    radio = next((stream for stream in streams if stream.get("name") == "Radio"), None)
+    if not radio or radio.get("sink") != "NullAudioSink" or radio.get("running") is not True:
+        raise RuntimeError(f"Radio is not actively routed to NullAudioSink: {response}")
 
 
 def expect_ok(response, label):
@@ -143,20 +177,26 @@ def main():
     expect_action(request("/sdr/start"), "sdr_start", "start playback")
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
-        if request("/sdr/status").get("playing"):
+        if request("/sdr/status").get("playing") is True:
             break
         time.sleep(0.1)
     else:
         raise RuntimeError("SDR playback did not start")
 
+    validate_stream()
+    source_before = wait_for_file_source(str(RECORDING))
     fft_before = fft_count()
     audio_before = audio_sample_count()
     time.sleep(2)
     fft_after = fft_count()
     audio_after = audio_sample_count()
+    source_after = validate_file_source_status(file_source_status(), str(RECORDING))
     validate_observation(fft_before, fft_after, audio_before, audio_after)
-    if not request("/sdr/status").get("playing"):
+    if source_after <= source_before:
+        raise RuntimeError(f"File Source input did not advance: {source_before} -> {source_after}")
+    if request("/sdr/status").get("playing") is not True:
         raise RuntimeError("SDR playback stopped during capture")
+    validate_stream()
     validate_selection(*read_selection(), str(RECORDING))
 
     OUT.mkdir(parents=True, exist_ok=True)
@@ -182,6 +222,9 @@ def main():
             "audio_samples_before": audio_before,
             "audio_samples_after": audio_after,
             "audio_samples_delta": audio_after - audio_before,
+            "file_source_samples_before": source_before,
+            "file_source_samples_after": source_after,
+            "file_source_samples_delta": source_after - source_before,
             "png": str(png),
             "png_bytes": png.stat().st_size,
         },

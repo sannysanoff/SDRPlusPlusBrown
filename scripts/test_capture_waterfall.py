@@ -89,6 +89,28 @@ class CaptureValidationTest(unittest.TestCase):
             self.capture.validate_observation(10, 20, 100, 100)
         self.capture.validate_observation(10, 20, 100, 150)
 
+    def test_boolean_sample_count_is_invalid(self):
+        with mock.patch.object(self.capture, "request", return_value={"samples": True}):
+            with self.assertRaisesRegex(RuntimeError, "invalid count"):
+                self.capture.audio_sample_count()
+
+    def test_file_source_status_must_confirm_real_input(self):
+        response = {
+            "status": "ok", "filename": "/right.wav", "valid": True,
+            "running": True, "samples_read": 12,
+        }
+        self.assertEqual(self.capture.validate_file_source_status(response, "/right.wav"), 12)
+        for invalid in (
+            {}, {"status": "ok", "filename": "/right.wav", "valid": True, "running": True},
+            {"status": "ok", "filename": "/wrong.wav", "valid": True, "running": True, "samples_read": 12},
+            {"status": "ok", "filename": "/right.wav", "valid": False, "running": True, "samples_read": 12},
+            {"status": "ok", "filename": "/right.wav", "valid": True, "running": False, "samples_read": 12},
+            {"status": "ok", "filename": "/right.wav", "valid": True, "running": True, "samples_read": True},
+        ):
+            with self.subTest(response=invalid):
+                with self.assertRaises(RuntimeError):
+                    self.capture.validate_file_source_status(invalid, "/right.wav")
+
 
 class FakeWav:
     def __enter__(self):
@@ -141,15 +163,22 @@ class CaptureMainTest(unittest.TestCase):
             return {"streams": [{"name": "Radio", "sink": "NullAudioSink", "running": True}]}
         raise AssertionError(path)
 
-    def run_main(self, audio_samples):
+    def run_main(self, audio_samples, source_samples=(100, 200)):
         def save_png(*args, **kwargs):
             self.capture.OUT.mkdir(parents=True, exist_ok=True)
             (self.capture.OUT / "waterfall.png").write_bytes(b"\x89PNG\r\n\x1a\nimage")
+
+        def source_status(samples):
+            return {
+                "status": "ok", "filename": str(self.capture.RECORDING),
+                "valid": True, "running": True, "samples_read": samples,
+            }
 
         with (
             mock.patch.object(self.capture, "request", side_effect=self.fake_request),
             mock.patch.object(self.capture, "fft_count", side_effect=[10, 20]),
             mock.patch.object(self.capture, "audio_sample_count", side_effect=audio_samples, create=True),
+            mock.patch.object(self.capture, "file_source_status", side_effect=[source_status(n) for n in source_samples], create=True),
             mock.patch.object(self.capture.time, "sleep"),
             mock.patch.object(self.capture.wave, "open", return_value=FakeWav()),
             mock.patch.object(self.capture.subprocess, "run", side_effect=save_png) as run,
@@ -160,6 +189,11 @@ class CaptureMainTest(unittest.TestCase):
     def test_missing_audio_progress_does_not_write_png(self):
         with self.assertRaisesRegex(RuntimeError, "audio input"):
             self.run_main([100, 100])
+        self.assertFalse((self.capture.OUT / "waterfall.png").exists())
+
+    def test_missing_file_source_progress_does_not_write_png(self):
+        with self.assertRaisesRegex(RuntimeError, "File Source input"):
+            self.run_main([100, 200], source_samples=(100, 100))
         self.assertFalse((self.capture.OUT / "waterfall.png").exists())
 
 

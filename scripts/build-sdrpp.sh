@@ -1,7 +1,17 @@
 #!/bin/sh
 set -eu
 
-cmake -S /src -B /src/build \
+BUILD_ROOT=/src/work
+mkdir -p /var/lock
+exec 9>/var/lock/sdrpp-build.lock
+flock -x 9
+rm -rf "$BUILD_ROOT/build"
+if [ "$#" -gt 0 ]; then
+  for artifact in "$@"; do
+    find "$artifact" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  done
+fi
+cmake -S /src -B "$BUILD_ROOT/build" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX=/src/build/root_dev/inst \
   -DOPT_BUILD_AIRSPY_SOURCE=OFF \
@@ -69,5 +79,10 @@ cmake -S /src -B /src/build \
   -DOPT_BUILD_SCHEDULER=OFF \
   -DOPT_BUILD_NOISE_REDUCTION_LOGMMSE=OFF
 
-cmake --build /src/build --parallel "$(nproc)"
-cmake --install /src/build
+cmake --build "$BUILD_ROOT/build" --parallel "$(nproc)"
+cmake --install "$BUILD_ROOT/build" --prefix "$BUILD_ROOT/build/root_dev/inst"
+if [ "$#" -gt 0 ]; then
+  for artifact in "$@"; do
+    cp -a "$BUILD_ROOT/build/." "$artifact/"
+  done
+fi

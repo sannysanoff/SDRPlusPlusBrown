@@ -16,7 +16,7 @@ import time
 import struct
 import json
 from e2e_common import (
-    SDRPPTestContext, get_base_config, http_post, http_get, stats, STATS_MODE,
+    SDRPPTestContext, assert_response_ok, get_base_config, http_post, http_get, parse_sample_count, stats, STATS_MODE,
     wait_for_playing,
 )
 
@@ -96,10 +96,18 @@ def test_dmr_record():
         # Step 1: Configure File Source (required before /sdr/start)
         resp = http_post(ctx.base_url, "/proc/source/type", "File")
         stats.debug("source/type = File", resp)
+        ok, msg = assert_response_ok(resp, "POST /proc/source/type", require_status=True)
+        if not ok:
+            stats.test_fail("test_dmr_record", msg)
+            return False
         ctx.sleep(0.3)
 
         resp = ctx.module_cmd("File Source", "set_filename", TEST_FILE)
         stats.debug("File Source set_filename", resp)
+        ok, msg = assert_response_ok(resp, "File Source set_filename", require_status=True)
+        if not ok:
+            stats.test_fail("test_dmr_record", msg)
+            return False
         ctx.sleep(0.3)
 
         # Step 2: Verify DSD mode was injected into Radio
@@ -116,8 +124,12 @@ def test_dmr_record():
         ctx.sleep(0.5)
 
         # Step 4: Route Radio audio to NullAudioSink for monitoring
-        http_post(ctx.base_url, "/sink/select",
+        resp = http_post(ctx.base_url, "/sink/select",
                   {"stream": "Radio", "sink": "NullAudioSink"})
+        ok, msg = assert_response_ok(resp, "select NullAudioSink", require_status=True)
+        if not ok:
+            stats.test_fail("test_dmr_record", msg)
+            return False
         ctx.sleep(0.3)
 
         # Step 4b: Put the Radio VFO at 0 Hz (sample signal is at DC)
@@ -141,10 +153,18 @@ def test_dmr_record():
         # Step 6: Monitor DSD decoding via audio flow (DSD sync indicator)
         stats.info("Monitoring for DSD sync (audio flow on Radio stream)...")
         dsd_active = False
-        prev_samples = ctx.module_cmd("NullAudioSink", "get_samples").get("samples", 0)
+        try:
+            prev_samples = parse_sample_count(ctx.module_cmd("NullAudioSink", "get_samples"))
+        except ValueError as error:
+            stats.test_fail("test_dmr_record", str(error))
+            return False
         for i in range(10):
             ctx.sleep(1.0)
-            cur_samples = ctx.module_cmd("NullAudioSink", "get_samples").get("samples", 0)
+            try:
+                cur_samples = parse_sample_count(ctx.module_cmd("NullAudioSink", "get_samples"))
+            except ValueError as error:
+                stats.test_fail("test_dmr_record", str(error))
+                return False
             if cur_samples > prev_samples:
                 dsd_active = True
                 stats.info(f"DSD sync detected at second {i+1}: audio flowing ({prev_samples} -> {cur_samples} samples)")
