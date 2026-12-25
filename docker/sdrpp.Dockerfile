@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     unzip \
     xvfb \
+    x11-utils \
     xauth \
     && rm -rf /var/lib/apt/lists/*
 
