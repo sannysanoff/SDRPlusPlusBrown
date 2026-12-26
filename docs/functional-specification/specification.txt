@@ -1,0 +1,26 @@
+SDR++ Brown functional specification
+
+Approved scope: 290 files and 5,356 conditions. Inventory-only exclusions: 342 files and 12,405 conditions.
+Complete static inventory: 632 files and 17,761 conditions. Source basis: origin/master f9e7f8c03c1f8ff4568c94187c3842a80f320dcb.
+
+Scope boundary
+All decoder modules, including TinyCW, and other radio/sink modules are inventory-only and are not promoted into this user-facing specification. The full HTML documents retain the complete scoped condition registers; this concise file deliberately omits that large register.
+
+Source-backed operational notes
+- source_modules/hl2_source/src/main.cpp: HL2 discovery, RX configuration and conditional TX controls. RX rates are 48, 96, 192 and 384 kHz; TX requires the corresponding radio and transmitter path.
+- source_modules/airspy_source/src/main.cpp: Airspy is RX-only. Select a serial-numbered device and use its reported rates and gain/AGC/Bias-T controls; there is no TX stream.
+- source_modules/sdrpp_server_source/src/main.cpp: remote RX and conditional remote TX depend on server capabilities. The prebuffer menu label “750 msec” stores 700 ms.
+- source_modules/rtl_sdr_source/src/main.cpp: RTL-SDR is RX-only, with device, rate, tuning, gain, AGC, direct-sampling and Bias-T controls.
+- sink_modules/brown_audio_sink/src/main.cpp: Brown Audio provides stereo output and shared microphone routing. The first primary output controls the shared microphone; saved per-device rates are limited to 8,000–768,000 Hz with 48,000 Hz fallback.
+- misc_modules/recorder/src/main.cpp: record audio or baseband I/Q to WAV. Only WAV is enabled; mode, folder, template, timezone, container, sample type, stream and Stereo controls are disabled while recording. Filename frequency is metadata and does not tune the radio.
+- core/src/http_debug_server_impl.cpp: HTTP debug is opt-in and is not an ordinary reception control. It exposes status, input injection, exit, SDR/sink/stream inspection and memory-log export when enabled.
+- core/src/credits.h: declares contributor, library, hardware-donator and patron credit arrays and counts. No independent start/stop, export, connection or configuration workflow is claimed.
+
+Reports Monitor limitations
+misc_modules/reports_monitor/src/main.cpp:575-578 reads currentTimeMillis() twice nearly simultaneously in maintainThread, so the receive-duration comparison normally does not enforce the intended timeout.
+misc_modules/reports_monitor/src/main.cpp:919-939 has no break between SCHEDULED_WAIT_TX_BEGIN and SCHEDULED_WAIT_TX_END, so those states fall through on one pass.
+misc_modules/reports_monitor/src/main.cpp:929-931 divides saudio->size() by the hard-coded 48000 divisor for displayed duration, so the estimate can be wrong at another stream rate.
+Do not rely on a receive-duration timeout or guaranteed restored receive state; treat the displayed duration as approximate.
+
+Validation boundary
+Documentation-only static validation. No application source, build, deployment, end-to-end test or live-environment access was performed. No runtime coverage or unsupported validation flag is claimed.
