@@ -95,8 +95,9 @@ def test_tetra_demodulator():
             # Try to set the file explicitly
             stats.info(f"Setting file source to: {test_file}")
             resp = ctx.module_cmd("File Source", "set_filename", test_file)
-            if "error" in resp:
-                stats.test_fail("test_tetra_demodulator", f"Failed to set file: {resp['error']}")
+            ok, msg = assert_response_ok(resp, "set_filename", require_status=True)
+            if not ok:
+                stats.test_fail("test_tetra_demodulator", msg)
                 return False
         
         stats.info(f"File loaded: {resp.get('filename', 'unknown')}")

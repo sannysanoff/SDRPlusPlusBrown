@@ -369,8 +369,14 @@ namespace httpdebug {
                             res = { 200, e.read(), "text/plain" };
                         }
                         else if ((req.method == "POST" || req.method == "PUT") && e.write) {
-                            e.write(req.body);
-                            res = { 200, "ok", "text/plain" };
+                            try {
+                                e.write(req.body);
+                                res = { 200, "ok", "text/plain" };
+                            } catch (const std::exception& e) {
+                                res = { 500, json({{"error", e.what()}}).dump(), "application/json" };
+                            } catch (...) {
+                                res = { 500, "{\"error\":\"procfs write failed\"}", "application/json" };
+                            }
                         }
                         else {
                             res = { 400, "operation not supported", "text/plain" };
@@ -822,7 +828,10 @@ struct Response* createResponseForRequest(const struct Request* request, struct 
                     return responseAllocJSON(res.body.c_str());
                 }
                 else {
-                    return responseAllocJSON(res.body.c_str());
+                    const char* status = res.statusCode == 404 ? "Not Found" :
+                        res.statusCode == 400 ? "Bad Request" : "Internal Server Error";
+                    return responseAllocWithFormat(
+                        res.statusCode, status, res.contentType.c_str(), "%s", res.body.c_str());
                 }
             }
         }

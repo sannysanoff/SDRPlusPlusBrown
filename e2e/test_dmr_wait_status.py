@@ -44,7 +44,7 @@ def test_wait_for_dmr_voice_status():
             return False
 
         resp = ctx.module_cmd("File Source", "set_filename", TEST_FILE)
-        if "error" in resp:
+        if resp.get("status") != "ok":
             stats.test_fail("test_wait_for_dmr_voice_status", f"set_filename failed: {resp}")
             return False
 

@@ -36,6 +36,7 @@ import time
 import shutil
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Callable, TextIO
+import urllib.error
 import urllib.request
 
 
@@ -139,7 +140,7 @@ class TestStats:
     
     In stats mode (E2E_STATS_MODE=1), outputs machine-parseable lines:
         TEST_START|<test_name>
-        TEST_RESULT|<test_name>|<PASS|FAIL>|<message>
+        TEST_RESULT|<test_name>|<PASS|FAIL|SKIP>|<message>
         TEST_END|<test_name>
         
     In verbose mode, outputs human-readable format.
@@ -212,16 +213,27 @@ class TestStats:
             if message:
                 print(f"  {message}")
     
+    def test_skip(self, test_name: str, message: str = "") -> None:
+        """Report an explicitly skipped case."""
+        self._stat(f"TEST_RESULT|{test_name}|SKIP|{message}")
+        self.results.append({"name": test_name, "status": "SKIP", "message": message})
+        if self.verbose:
+            print(f"SKIP")
+            if message:
+                print(f"  {message}")
+
     def test_end(self, test_name: str) -> None:
         """Report test end."""
         self._stat(f"TEST_END|{test_name}")
     
-    def final_summary(self, total: int, passed: int, failed: int) -> None:
+    def final_summary(self, total: int, passed: int, failed: int, skipped: int = 0) -> None:
         """Print final summary."""
-        self._stat(f"SUMMARY|total={total}|passed={passed}|failed={failed}")
+        suffix = f"|skipped={skipped}" if skipped else ""
+        self._stat(f"SUMMARY|total={total}|passed={passed}|failed={failed}{suffix}")
         if self.verbose:
             print("\n" + "="*60)
-            print(f"SUMMARY: {total} total, {passed} passed, {failed} failed")
+            skipped_text = f", {skipped} skipped" if skipped else ""
+            print(f"SUMMARY: {total} total, {passed} passed, {failed} failed{skipped_text}")
             print("="*60)
 
 
@@ -249,11 +261,21 @@ def parse_response(raw: bytes) -> Any:
     """
     text = raw.decode(errors='replace').strip()
     if not text:
-        return {"status": "ok"}
+        return {"error": "empty response"}
     try:
         return json.loads(text)
     except json.JSONDecodeError:
         return {"status": text}
+
+
+def parse_http_error(error, path, write):
+    response = parse_response(error.read())
+    if isinstance(response, dict) and "error" in response:
+        return response
+    if write and path.startswith("/proc/"):
+        return {"error": f"procfs write failed: {response}"}
+    status = response.get("status") if isinstance(response, dict) else str(response)
+    return {"error": f"HTTP {error.code}: {status}"}
 
 
 def http_get(base_url: str, path: str, timeout: float = 5.0) -> Dict:
@@ -263,21 +285,36 @@ def http_get(base_url: str, path: str, timeout: float = 5.0) -> Dict:
         req = urllib.request.Request(url)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return parse_response(resp.read())
+    except urllib.error.HTTPError as e:
+        return parse_http_error(e, path, write=False)
     except Exception as e:
         return {"error": str(e)}
 
-
-def http_post(base_url: str, path: str, json_data: Optional[Dict] = None, timeout: float = 5.0) -> Dict:
+def http_post(base_url: str, path: str, json_data: Optional[Any] = None, timeout: float = 5.0) -> Dict:
     """Make HTTP POST request to SDR++ debug API."""
     url = f"{base_url}{path}"
+    content_type = "application/json"
+    if json_data is None:
+        data = b''
+    elif path.startswith("/proc/") and not isinstance(json_data, dict):
+        data = json_data.encode() if isinstance(json_data, str) else json_data
+        content_type = "text/plain"
+    else:
+        data = json.dumps(json_data).encode()
+    req = urllib.request.Request(url, data=data, headers={'Content-Type': content_type})
     try:
-        data = json.dumps(json_data).encode() if json_data else b''
-        req = urllib.request.Request(url, data=data, headers={'Content-Type': 'application/json'})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return parse_response(resp.read())
+            response = parse_response(resp.read())
+    except urllib.error.HTTPError as e:
+        return parse_http_error(e, path, write=True)
     except Exception as e:
         return {"error": str(e)}
 
+    if path.startswith("/proc/") and (
+        not isinstance(response, dict) or (response.get("status") != "ok" and "error" not in response)
+    ):
+        response = {"error": f"procfs write failed: {response}"}
+    return response
 
 def module_cmd(base_url: str, instance_name: str, cmd: str, args: str = "", timeout: float = 5.0) -> Dict:
     """Execute a command on a module instance."""
@@ -574,15 +611,26 @@ class SDRPPTestContext:
 # Assertion Helpers
 # =============================================================================
 
-def assert_response_ok(resp: Dict, message: str = "Operation") -> tuple:
+def assert_response_ok(resp: Dict, message: str = "Operation", require_status: bool = False) -> tuple:
     """Check if response contains error.
-    
+
     Returns:
         (success: bool, error_message: str)
     """
     if "error" in resp:
         return False, f"{message} failed: {resp['error']}"
+    if require_status and resp.get("status") != "ok":
+        return False, f"{message} failed: expected status=ok, got {resp}"
     return True, ""
+
+
+def parse_sample_count(response: Dict) -> int:
+    if not isinstance(response, dict) or "error" in response:
+        raise ValueError(f"invalid sample response: {response}")
+    samples = response.get("samples")
+    if isinstance(samples, bool) or not isinstance(samples, int) or samples < 0:
+        raise ValueError(f"invalid sample count: {samples!r}")
+    return samples
 
 
 def assert_field_equals(resp: Dict, field: str, expected: Any, message: str = "Field") -> tuple:
@@ -615,6 +663,7 @@ def run_single_test_file(test_file: Path, verbose: bool = False) -> Dict[str, An
         "total": 0,
         "passed": 0,
         "failed": 0,
+        "skipped": 0,
         "tests": []
     }
     
@@ -635,9 +684,8 @@ def run_single_test_file(test_file: Path, verbose: bool = False) -> Dict[str, An
         output = proc.stdout + proc.stderr
         
         # Parse machine-readable output
-        test_start_pattern = re.compile(r'^TEST_START\|(.+)$', re.MULTILINE)
-        test_result_pattern = re.compile(r'^TEST_RESULT\|([^|]+)\|([^|]+)\|(.*)$', re.MULTILINE)
-        summary_pattern = re.compile(r'^SUMMARY\|total=(\d+)\|passed=(\d+)\|failed=(\d+)$', re.MULTILINE)
+        test_result_pattern = re.compile(r'^(?:\[[^\]\r\n]+\] )?TEST_RESULT\|([^|]+)\|([^|]+)\|(.*)$', re.MULTILINE)
+        summary_pattern = re.compile(r'^SUMMARY\|total=(\d+)\|passed=(\d+)\|failed=(\d+)(?:\|skipped=(\d+))?$', re.MULTILINE)
         
         # Find all test results
         for match in test_result_pattern.finditer(output):
@@ -648,6 +696,8 @@ def run_single_test_file(test_file: Path, verbose: bool = False) -> Dict[str, An
             result["total"] += 1
             if status == "PASS":
                 result["passed"] += 1
+            elif status == "SKIP":
+                result["skipped"] += 1
             else:
                 result["failed"] += 1
             
@@ -657,15 +707,71 @@ def run_single_test_file(test_file: Path, verbose: bool = False) -> Dict[str, An
                 "message": message
             })
         
-        # If no machine-readable output, check exit code
-        if result["total"] == 0:
+        summaries = list(summary_pattern.finditer(output))
+        summary = summaries[-1] if summaries else None
+        emitted = (result["total"], result["passed"], result["failed"], result["skipped"])
+        expected = None
+        if summary is not None:
+            expected = (
+                int(summary.group(1)), int(summary.group(2)), int(summary.group(3)),
+                int(summary.group(4) or 0),
+            )
+
+        pending_starts = {}
+        event_pattern = re.compile(r'^(?:\[[^\]\r\n]+\] )?TEST_(START|RESULT)\|([^|\r\n]+)', re.MULTILINE)
+        for event in event_pattern.finditer(output):
+            event_type, test_name = event.groups()
+            if event_type == "START":
+                pending_starts[test_name] = pending_starts.get(test_name, 0) + 1
+            elif pending_starts.get(test_name, 0) > 0:
+                pending_starts[test_name] -= 1
+
+        added_failure = False
+        for test_name, count in pending_starts.items():
+            has_child_results = any(test["name"] != test_name for test in result["tests"])
+            if test_name == Path(test_file).stem and has_child_results:
+                continue
+            for _ in range(count):
+                result["total"] += 1
+                result["failed"] += 1
+                added_failure = True
+                result["tests"].append({
+                    "name": test_name, "status": "FAIL",
+                    "message": "test started without a final result",
+                })
+        if result["total"] == 0 and not added_failure:
             result["total"] = 1
-            if proc.returncode == 0:
-                result["passed"] = 1
-                result["tests"].append({"name": "script", "status": "PASS"})
-            else:
-                result["failed"] = 1
-                result["tests"].append({"name": "script", "status": "FAIL", "exit_code": proc.returncode})
+            result["failed"] = 1
+            added_failure = True
+            result["tests"].append({
+                "name": "no tests", "status": "FAIL",
+                "message": "child completed without any test results",
+            })
+
+        if proc.returncode != 0:
+            ordinary_failure = emitted[2] > 0
+            if not added_failure and not ordinary_failure:
+                result["total"] += 1
+                result["failed"] += 1
+                result["tests"].append({
+                    "name": "script", "status": "FAIL", "exit_code": proc.returncode,
+                    "message": "child exited nonzero after partial results",
+                })
+        elif not added_failure:
+            if summary is None:
+                result["total"] += 1
+                result["failed"] += 1
+                result["tests"].append({
+                    "name": "unfinished", "status": "FAIL",
+                    "message": "child exited without a final summary",
+                })
+            elif expected != emitted:
+                result["total"] += 1
+                result["failed"] += 1
+                result["tests"].append({
+                    "name": "summary mismatch", "status": "FAIL",
+                    "message": f"summary counts {expected} do not match parsed counts {emitted}",
+                })
         
         # Store output for verbose mode
         result["output"] = output if verbose else ""
@@ -682,14 +788,27 @@ def run_single_test_file(test_file: Path, verbose: bool = False) -> Dict[str, An
     return result
 
 
-def discover_and_run_all(verbose: bool = False) -> tuple:
-    """Discover and run all E2E tests.
+REDUCED_BUILD_TESTS = (
+    "test_frequency_manager.py",
+    "test_frequency_manager_tetra.py",
+    "test_input_contract.py",
+    "test_lsb_startup.py",
+    "test_tetra_demodulator.py",
+    "test_tetra_shared_sink.py",
+)
+
+
+def discover_and_run_all(verbose: bool = False, all_tests: bool = False) -> tuple:
+    """Run the reduced-build default or the complete discovered suite.
     
     Returns:
         tuple: (total_tests, passed_tests, failed_tests, results_per_file)
     """
     e2e_dir = Path(__file__).parent
-    test_files = sorted([f for f in e2e_dir.glob("test_*.py")])
+    if all_tests:
+        test_files = sorted([f for f in e2e_dir.glob("test_*.py")])
+    else:
+        test_files = [e2e_dir / name for name in REDUCED_BUILD_TESTS]
     
     results_per_file = []
     total_tests = 0
@@ -746,28 +865,37 @@ def print_summary(total_tests: int, passed_tests: int, failed_tests: int,
             status = f"FAIL ({failed}/{total} failed)"
         elif "error" in result:
             status = f"ERROR ({result['error']})"
+        elif result.get("skipped", 0):
+            status = f"PASS ({result['skipped']} skipped)"
         else:
             status = "PASS"
         
         print(f"  {filename:<35} {passed:>3}/{total:<3} passed  [{status}]")
         
-        # Show failed tests for this file
+        # Show skipped and failed tests for this file
         for test in result.get("tests", []):
-            if test["status"] not in ("PASS", "OK"):
-                msg = test.get("message", "")
-                err = test.get("error", "")
-                info = msg or err or test["status"]
-                print(f"    └─ {test['name']}: {info}")
+            if test["status"] in ("PASS", "OK"):
+                continue
+            msg = test.get("message", "")
+            err = test.get("error", "")
+            info = msg or err or test["status"]
+            print(f"    └─ {test['name']}: {info}")
     
     # Overall summary
     print("\n" + "─"*70)
     print(f"TOTAL:  {total_tests} test(s)")
     print(f"PASSED: {passed_tests}")
     print(f"FAILED: {failed_tests}")
+    skipped_tests = sum(result.get("skipped", 0) for result in results_per_file)
+    if skipped_tests:
+        print(f"SKIPPED: {skipped_tests}")
     print("="*70)
     
     if failed_tests == 0:
-        print("✓ All tests passed!")
+        if skipped_tests:
+            print(f"✓ All non-skipped tests passed ({skipped_tests} skipped)!")
+        else:
+            print("✓ All tests passed!")
     else:
         print(f"✗ {failed_tests} test(s) failed")
     
@@ -783,8 +911,9 @@ def run_all_tests_main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python3 e2e_common.py              # Run all tests
-  python3 e2e_common.py --list       # List test files only
+  python3 e2e_common.py              # Run reduced-build tests
+  python3 e2e_common.py --all        # Run every discovered test file
+  python3 e2e_common.py --list       # List selected test files only
   python3 e2e_common.py --verbose    # Run with full output
   python3 e2e_common.py -f test_lsb  # Run specific test file
         """
@@ -804,11 +933,20 @@ Examples:
         help="Run only a specific test file (partial name match)"
     )
     
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Run every discovered test, including tests outside the reduced Docker build",
+    )
+
     args = parser.parse_args()
     
     if args.list:
         e2e_dir = Path(__file__).parent
-        test_files = sorted([f.name for f in e2e_dir.glob("test_*.py")])
+        if args.all:
+            test_files = sorted([f.name for f in e2e_dir.glob("test_*.py")])
+        else:
+            test_files = list(REDUCED_BUILD_TESTS)
         print("\nE2E Test Files:")
         for i, filename in enumerate(test_files, 1):
             print(f"  {i}. {filename}")
@@ -833,7 +971,7 @@ Examples:
         return 0 if result["failed"] == 0 else 1
     
     # Run all tests
-    total, passed, failed, per_file = discover_and_run_all(verbose=args.verbose)
+    total, passed, failed, per_file = discover_and_run_all(verbose=args.verbose, all_tests=args.all)
     success = print_summary(total, passed, failed, per_file)
     
     return 0 if success else 1

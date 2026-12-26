@@ -25,7 +25,7 @@ import wave
 from datetime import datetime, timezone
 
 from e2e_common import (
-    SDRPPTestContext, get_base_config, http_get, http_post, stats, STATS_MODE,
+    SDRPPTestContext, assert_response_ok, get_base_config, http_get, http_post, stats, STATS_MODE,
     wait_for_playing,
 )
 
@@ -149,9 +149,17 @@ def test_recorder_timezone():
 
         resp = http_post(ctx.base_url, "/proc/source/type", "File")
         stats.debug("source/type = File", resp)
+        ok, msg = assert_response_ok(resp, "POST /proc/source/type", require_status=True)
+        if not ok:
+            stats.test_fail("test_recorder_timezone", msg)
+            return False
         ctx.sleep(0.3)
         resp = ctx.module_cmd("File Source", "set_filename", TEST_FILE)
         stats.debug("File Source set_filename", resp)
+        ok, msg = assert_response_ok(resp, "File Source set_filename", require_status=True)
+        if not ok:
+            stats.test_fail("test_recorder_timezone", msg)
+            return False
         ctx.sleep(0.3)
 
         resp = http_get(ctx.base_url, "/sdr/start")
