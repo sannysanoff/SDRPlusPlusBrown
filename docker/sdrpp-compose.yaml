@@ -41,11 +41,7 @@ services:
       - sdrpp-captures:/captures
     restart: unless-stopped
     healthcheck:
-      test:
-        - CMD
-        - python3
-        - -c
-        - "import json,os,urllib.request; s=json.load(urllib.request.urlopen('http://localhost:'+os.environ['SDRPP_HTTP_PORT']+'/status', timeout=2)); raise SystemExit(0 if all(s.get(k) is True for k in ('ready','httpListening','mainLoopStarted')) else 1)"
+      test: ["CMD", "python3", "/src/scripts/sdrpp-readiness.py"]
       interval: 5s
       timeout: 5s
       retries: 12

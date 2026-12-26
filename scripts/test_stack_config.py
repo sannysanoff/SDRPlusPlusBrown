@@ -11,14 +11,17 @@ COMPOSE = ROOT / "docker" / "sdrpp-compose.yaml"
 
 
 class StackContractTest(unittest.TestCase):
-    def test_runtime_and_e2e_have_isolated_read_only_artifacts(self):
+    def compose_config(self):
         if shutil.which("docker") is None:
             self.skipTest("docker is unavailable")
         output = subprocess.check_output(
             ["docker", "compose", "--profile", "e2e", "-f", str(COMPOSE), "config", "--format", "json"],
             text=True,
         )
-        config = json.loads(output)
+        return json.loads(output)
+
+    def test_runtime_and_e2e_have_isolated_read_only_artifacts(self):
+        config = self.compose_config()
         services = config["services"]
         runtime = next(v for v in services["sdrpp"]["volumes"] if v["target"] == "/src/build")
         e2e = next(v for v in services["e2e"]["volumes"] if v["target"] == "/src/build")
@@ -35,6 +38,14 @@ class StackContractTest(unittest.TestCase):
         self.assertIn("sdrpp-build-e2e", e2e_build_mounts)
         self.assertEqual(runtime_build_mounts.get("sdrpp-build-lock"), "/var/lock")
         self.assertEqual(e2e_build_mounts.get("sdrpp-build-lock"), "/var/lock")
+
+    def test_healthcheck_uses_shared_readiness_probe(self):
+        healthcheck = self.compose_config()["services"]["sdrpp"]["healthcheck"]
+        self.assertEqual(
+            healthcheck["test"],
+            ["CMD", "python3", "/src/scripts/sdrpp-readiness.py"],
+        )
+        self.assertTrue((ROOT / "scripts" / "sdrpp-readiness.py").is_file())
 
     def test_build_is_locked_and_removes_stale_outputs(self):
         script = (ROOT / "scripts" / "build-sdrpp.sh").read_text()
