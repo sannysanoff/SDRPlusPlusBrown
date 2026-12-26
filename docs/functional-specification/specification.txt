@@ -1,26 +1,38 @@
 SDR++ Brown functional specification
 
-Approved scope: 290 files and 5,356 conditions. Inventory-only exclusions: 342 files and 12,405 conditions.
-Complete static inventory: 632 files and 17,761 conditions. Source basis: origin/master f9e7f8c03c1f8ff4568c94187c3842a80f320dcb.
+Approved feature-mapped register: 138 files and 4,296 conditions across 37 user features. Inventory-only exclusions: 494 files and 13,465 conditions. Complete static inventory: 632 files and 17,761 conditions. Source basis: origin/master f9e7f8c03c1f8ff4568c94187c3842a80f320dcb.
 
 Scope boundary
-All decoder modules, including TinyCW, and other radio/sink modules are inventory-only and are not promoted into this user-facing specification. The full HTML documents retain the complete scoped condition registers; this concise file deliberately omits that large register.
+The detailed register is the union of source files explicitly mapped to the approved core and miscellaneous user-feature catalog entries, all files in the HL2, Airspy, SDR++ server, RTL-SDR, Brown Audio, recorder, and inventoried TinyCW C++ module paths, plus the TX/reporting files. FT8 and every other decoder module, other radio/sink implementations, WebSDR view, and known specific-radio core support files are excluded or inventory-only. Catalog references to an excluded implementation do not promote it. Other complex features are described at user-feature level; the register is static source coverage, not a runtime test claim.
+
+Approved user capabilities
+- HL2: discovery, RX configuration, and conditional transmitter controls; RX rates are 48, 96, 192, and 384 kHz, subject to the radio and transmitter path.
+- Airspy discovery: select a serial-numbered device and use its reported rates and gain/AGC/Bias-T controls. Airspy is RX-only; there is no TX stream.
+- SDR++ server connection: remote RX and conditional remote TX depend on server capabilities. The prebuffer menu label “750 msec” stores 700 ms.
+- RTL-SDR: RX-only device, rate, tuning, gain, AGC, direct-sampling, and Bias-T controls.
+- Brown Audio sink: stereo output and shared microphone routing. The first primary output controls the shared microphone; saved per-device rates are limited to 8,000–768,000 Hz with a 48,000 Hz fallback.
+- TX functionality and reporting: scheduled CW, WSPR, and FT8 CQ controls, transmitter state, and power monitoring. FT8 decoder implementation files remain inventory-only even when a scheduled-TX control references them.
+- Audio and baseband WAV recorder: record audio or baseband I/Q to WAV. Only WAV is enabled; mode, folder, template, timezone, container, sample type, stream, and Stereo controls are disabled while recording. Filename frequency is metadata and does not tune the radio.
+- CW decoding: core beat-tone reception and TinyCW are one user feature, with per-frequency Decodes rows, waterfall yellow carrier markers, cyan decode markers, and batched text output. The CLI provides text output without a GUI.
+
+CW reachability and conditional estimate
+The GUI manual “Max decoded width” slider is capped at 80 kHz; its automatic default ceiling is 70 kHz. The CLI --max-width KHZ setting is independent of that slider cap and defaults to 70 kHz. A 150 kHz CLI setting can cover the full 2 m segment (144000–144150 kHz), subject to the recording/source span. Adaptive mode starts narrow and widens toward the configured ceiling; --no-adapt keeps the fixed ceiling. A full 100 kHz range is not reachable through the GUI slider, while CLI --max-width 100 is a conditional planning configuration when the input span permits it.
+
+For a conditional 100 kHz planning case, use the source-derived assumptions explicitly: 160 active channels at the automatic channel cap, one 12 s window per channel per 1 s decode round, 4.5 ms main-tone plus 1.6 ms conditioner/spectrogram per channel-window, 1.5 ms serialized model work per window, four ideal front-end workers, and ten 16-window batch gaps of 15 ms. The resulting estimate is 976 ms front-end CPU plus 240 ms model work; with four workers and gaps it is 634 ms per round (about 1.58x real time), or 484 ms without gaps (about 2.07x). One worker with gaps is 1,366 ms (about 0.73x). These are calculations from source constants and the release README costs, not measurements; scanner, channel-open, CTC, queue, and host-load overhead are excluded.
 
 Source-backed operational notes
-- source_modules/hl2_source/src/main.cpp: HL2 discovery, RX configuration and conditional TX controls. RX rates are 48, 96, 192 and 384 kHz; TX requires the corresponding radio and transmitter path.
-- source_modules/airspy_source/src/main.cpp: Airspy is RX-only. Select a serial-numbered device and use its reported rates and gain/AGC/Bias-T controls; there is no TX stream.
-- source_modules/sdrpp_server_source/src/main.cpp: remote RX and conditional remote TX depend on server capabilities. The prebuffer menu label “750 msec” stores 700 ms.
+- source_modules/hl2_source/src/main.cpp: HL2 discovery, RX configuration and conditional TX controls.
+- source_modules/airspy_source/src/main.cpp: Airspy is RX-only; device selection and reported controls are documented above.
+- source_modules/sdrpp_server_source/src/main.cpp: remote RX and conditional remote TX depend on server capabilities.
 - source_modules/rtl_sdr_source/src/main.cpp: RTL-SDR is RX-only, with device, rate, tuning, gain, AGC, direct-sampling and Bias-T controls.
-- sink_modules/brown_audio_sink/src/main.cpp: Brown Audio provides stereo output and shared microphone routing. The first primary output controls the shared microphone; saved per-device rates are limited to 8,000–768,000 Hz with 48,000 Hz fallback.
-- misc_modules/recorder/src/main.cpp: record audio or baseband I/Q to WAV. Only WAV is enabled; mode, folder, template, timezone, container, sample type, stream and Stereo controls are disabled while recording. Filename frequency is metadata and does not tune the radio.
-- core/src/http_debug_server_impl.cpp: HTTP debug is opt-in and is not an ordinary reception control. It exposes status, input injection, exit, SDR/sink/stream inspection and memory-log export when enabled.
-- core/src/credits.h: declares contributor, library, hardware-donator and patron credit arrays and counts. No independent start/stop, export, connection or configuration workflow is claimed.
-
-Reports Monitor limitations
-misc_modules/reports_monitor/src/main.cpp:575-578 reads currentTimeMillis() twice nearly simultaneously in maintainThread, so the receive-duration comparison normally does not enforce the intended timeout.
+- sink_modules/brown_audio_sink/src/main.cpp: Brown Audio provides stereo output and shared microphone routing.
+- misc_modules/recorder/src/main.cpp: WAV recording controls and limits are documented above.
+- misc_modules/reports_monitor/src/main.cpp:575-578 reads currentTimeMillis() twice nearly simultaneously in maintainThread, so the receive-duration comparison normally does not enforce the intended timeout.
 misc_modules/reports_monitor/src/main.cpp:919-939 has no break between SCHEDULED_WAIT_TX_BEGIN and SCHEDULED_WAIT_TX_END, so those states fall through on one pass.
 misc_modules/reports_monitor/src/main.cpp:929-931 divides saudio->size() by the hard-coded 48000 divisor for displayed duration, so the estimate can be wrong at another stream rate.
-Do not rely on a receive-duration timeout or guaranteed restored receive state; treat the displayed duration as approximate.
+Do not rely on a receive-duration timeout or guaranteed restored receive state; treat the displayed duration as approximate. No application behavior was changed.
+- core/src/http_debug_server_impl.cpp: opt-in diagnostics are not ordinary reception controls. When enabled, they expose status, input injection, exit, SDR/sink/stream inspection and memory-log export; network-related source excerpts are redacted in the detailed artifact.
+- Declaration-only files outside the approved feature-mapped register remain inventory-only and receive no generic start/stop, export, connection, or configuration workflow instructions.
 
 Validation boundary
-Documentation-only static validation. No application source, build, deployment, end-to-end test or live-environment access was performed. No runtime coverage or unsupported validation flag is claimed.
+Documentation-only static validation. No application source, build, deployment, end-to-end test, database table, or live-environment access was performed. The final validation uses the exact committed tip and actual artifact hashes; the detailed HTML and scope/inventory JSON are common-volume artifacts because of the repository size guard.

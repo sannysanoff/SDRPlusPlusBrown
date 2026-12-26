@@ -1,9 +1,11 @@
 # SDR++ Brown functional specification
 
-Read `specification.txt` for the concise approved-scope specification. The full self-contained HTML documents and their 290-file / 5,356-condition registers are generated artifacts kept in `/common-volume/INT-2-sdrpp-functional-spec/final/documentation/`; they are intentionally not committed because the repository size guard rejects files above 200 KiB.
+Read `specification.txt` for the approved-scope specification. The complete self-contained user-capability document and the 138-file / 4,296-condition register are generated artifacts in the shared common-volume documentation directory (`final/documentation/index.html` within that artifact root); they are intentionally not committed because the managed repository pre-commit guard rejects files above 200 KiB.
 
-The approved scope contains 290 files and 5,356 conditions. The complete static inventory contains 632 files and 17,761 conditions; 342 inventory-only files and 12,405 conditions are excluded from user-facing documentation.
+The approved feature-mapped register contains 138 files and 4,296 conditions across 37 user features. The complete static inventory contains 632 files and 17,761 conditions; 494 inventory-only files and 13,465 conditions are excluded from the detailed register.
 
-Operational notes are attached only to files with source-backed behavior. Declaration-only files do not receive generic workflow instructions. All decoder modules and other radio/sink modules remain inventory-only.
+Approved scope includes HL2, Airspy discovery, SDR++ server connection, RTL-SDR, Brown Audio including microphone, TX functionality, and CW decoding as one user feature. CW beat-tone reception and TinyCW are consolidated into that single feature. FT8 and all other decoder modules, other specific radios/sinks, WebSDR view, and known specific-radio core support files remain excluded or inventory-only. Other complex features are summarized at user-feature level rather than promoted as separate algorithm narratives.
 
-Documentation only: no application source changes, build, deployment, end-to-end tests, or live-environment access.
+The detailed register definition is `work/review-fix-scope.json` in the same shared artifact root. Source-backed operational notes and CW reachability are in `specification.txt`; validation is performed against the committed tip and artifact hashes in the separate test report.
+
+Documentation only: no application source changes, build, deployment, end-to-end tests, database tables, or live-environment access.
