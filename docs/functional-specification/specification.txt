@@ -1,30 +1,22 @@
 SDR++ Brown functional specification
 
-Detailed scope: 68 files and 3,262 conditions, including 117 preprocessor conditions.
-Inventory-only: 790 files and 33,950 conditions, including 3,190 preprocessor conditions.
-Complete static inventory: 858 files and 37,212 conditions, including 3,307 preprocessor conditions.
-Scoped user features: 7; core beat-tone reception and TinyCW are one CW feature.
+Exact final branch-tip provenance is recorded in the HTML test report; origin/master is only a comparison base.
 
-Scope boundary
-Detailed documentation is limited to HL2, Airspy discovery, SDR++ server connection, RTL-SDR, Brown Audio sink/microphone, TX, and CW as one user feature. FT8, TETRA, M17, Radiosonde and every other non-TinyCW decoder, other radios/sinks, and WebSDR remain inventory-only. Catalog references to an excluded implementation do not promote it.
+Complete current inventory: 858 files and 37,212 conditions, including 3,307 preprocessor conditions.
+Scoped feature-mapping basis: 633 files and 17,782 conditions; it is not the complete inventory.
+Reconciliation to complete: +225 files and +19,430 conditions; the unscoped remainder has 225 files and 19,430 conditions, including 3,307 preprocessor conditions.
+Detailed handoff: 66 feature sections from a 67-feature catalog; only Multi-receiver WebSDR view is excluded. TinyCW is one user feature.
+Rendered condition coverage: 10,919 rendered condition instances across 278 file-feature occurrences and 234 unique files; 6,943 source-condition instances; 6,922 unique by path/line/kind; 6,926 unique by path/line/kind/condition.
 
+Validation report: recorded in the shared handoff.
+Self-contained HTML: `final/documentation/index.html`.
+Condition fidelity: general quoted literals are preserved; network-related literals are redacted. Two legacy HTTP placeholder rows now use the actual source values 0, "http", and "https".
+Documentation only: no application source changes, build, deployment, end-to-end tests, database tables, or live/production access.
 Shared UX workflows
 - Left-click a VFO body to select it; clicking an empty spectrum/waterfall position moves the selected VFO toward that frequency.
-- Upper-half click: increment the hovered digit. Lower-half click: decrement it. The mouse wheel steps the hovered digit; arrows, Backspace, Delete, Enter, copy and paste edit the frequency selector.
-- Drag the FFT/waterfall separator to resize the FFT view. Drag VFO borders to change bandwidth within module limits unless locked. Use the frequency scale to pan and the wheel or arrow keys for steps.
-- For digital-mode tuning before symbol decode, tune the VFO and start the relevant stream or module, then open the constellation or recovered-symbol display. Inspect the 1,024 complex samples and modulation symmetry as a visual checkpoint before symbol decode; the display does not itself decode a payload. Constellation samples outside ±1.5 are clipped.
+- Upper-half click: increment the hovered digit. Lower-half click: decrement it. Wheel over a digit: step it.
+- Drag the FFT/waterfall separator to resize the FFT view.
+- The constellation shows complex sample points; the symbol diagram shows recovered real-valued symbol dots and optional reference lines.
 
-CW display outputs and conditional 100 kHz estimate
-CW display outputs are yellow carrier markers, cyan decoded-text markers, per-frequency Decodes rows, and batched stdout/Log Console or CLI text.
-Conditional 100 kHz planning estimate, not a measured benchmark: 160 active channels, one 12 s window per channel per 1 s round, 4.5 ms main-tone plus 1.6 ms conditioner/spectrogram and 1.5 ms serialized model work per channel-window. With four ideal front-end workers: 484 ms without batch gaps and 634 ms with ten 15 ms gaps. One worker: 1216 ms without gaps and 1366 ms with gaps. Scanner, channel-open, CTC, queue and host-load overhead are excluded.
-
-Inventory reconciliation
-The 28 TETRA .c files and 28 matching .h files under decoder_modules/ch_tetra_demodulator/src/decoder/ are inventory-only application_out_of_scope rows.
-decoder_modules/tinycw_decoder/src/tinycw_fastcw.c is in detailed TinyCW scope with 21 conditions.
-The three osa103 tool files are external_dependency inventory-only rows: source_modules/osa103_source/tools/extio_capture/ftd2xx_proxy.cpp; source_modules/osa103_source/tools/extio_capture/extio_host.cpp; source_modules/osa103_source/tools/osa103_stream_test.cpp.
-
-Validation provenance
-Exact final branch-tip provenance is recorded in the HTML test report.
-origin/master is only a comparison base, not validation provenance.
-Static regression validation: `docs/functional-specification/validate_specification.py`.
-Documentation-only static validation; no application source, build, deployment, end-to-end test, database table, or live-environment access is claimed.
+WSPR/TX limitations
+The receive-duration timeout is not reliably enforced at misc_modules/reports_monitor/src/main.cpp:575-578. Scheduled TX states fall through at main.cpp:919-931. Displayed duration uses a hard-coded 48000 divisor at main.cpp:929-931. Restoration of previous mode and I/Q-audio state is not guaranteed.

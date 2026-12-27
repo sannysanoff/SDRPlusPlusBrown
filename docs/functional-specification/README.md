@@ -2,22 +2,15 @@
 
 Shared handoff root: `/common-volume/sdrpp-functional-spec/`. Open `final/documentation/index.html` for the complete self-contained user guide.
 
-Detailed scope: 68 files and 3,262 conditions, including 117 preprocessor conditions.
-
-Inventory-only: 790 files and 33,950 conditions, including 3,190 preprocessor conditions.
-
-Complete static inventory: 858 files and 37,212 conditions, including 3,307 preprocessor conditions.
-
-Scoped user features: 7; core beat-tone reception and TinyCW are one CW feature.
-
-Scope detail is limited to HL2, Airspy discovery, SDR++ server connection, RTL-SDR, Brown Audio sink/microphone, TX, and CW as one user feature.
-
-Shared UX covers waterfall clicks, the frequency selector, waterfall controls, and constellation/recovered-symbol display during digital-mode tuning before symbol decode.
-
-The 28 TETRA .c files are inventory-only; tinycw_fastcw.c is in detailed TinyCW scope; the three osa103 tool files are external_dependency inventory-only rows.
-
 Exact final branch-tip provenance is recorded in the HTML test report; origin/master is only a comparison base.
 
-Static regression validation: `python3 docs/functional-specification/validate_specification.py --help`.
+Complete current inventory: 858 files and 37,212 conditions, including 3,307 preprocessor conditions.
+Scoped feature-mapping basis: 633 files and 17,782 conditions; it is not the complete inventory.
+Reconciliation to complete: +225 files and +19,430 conditions; the unscoped remainder has 225 files and 19,430 conditions, including 3,307 preprocessor conditions.
+Detailed handoff: 66 feature sections from a 67-feature catalog; only Multi-receiver WebSDR view is excluded. TinyCW is one user feature.
+Rendered condition coverage: 10,919 rendered condition instances across 278 file-feature occurrences and 234 unique files; 6,943 source-condition instances; 6,922 unique by path/line/kind; 6,926 unique by path/line/kind/condition.
 
-Documentation only: no application source changes, build, deployment, end-to-end tests, database tables, or live-environment access.
+Validation report: recorded in the shared handoff.
+Self-contained HTML: `final/documentation/index.html`.
+Condition fidelity: general quoted literals are preserved; network-related literals are redacted. Two legacy HTTP placeholder rows now use the actual source values 0, "http", and "https".
+Documentation only: no application source changes, build, deployment, end-to-end tests, database tables, or live/production access.
