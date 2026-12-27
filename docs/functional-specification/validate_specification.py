@@ -21,12 +21,57 @@ def norm(value):
     return re.sub(r'\s+', ' ', html.unescape(str(value))).strip()
 
 def mask_condition(value):
-    value = norm(value)
-    value = re.sub(r'//[^\n]*|/\*.*?\*/', '[comment]', value)
+    value = html.unescape(str(value))
+    literals, out = [], []
+    i = 0
+    while i < len(value):
+        if value[i] == 'R' and i + 1 < len(value) and value[i + 1] == '"':
+            open_paren = value.find('(', i + 2, min(len(value), i + 20))
+            if open_paren != -1:
+                delimiter = value[i + 2:open_paren]
+                if len(delimiter) <= 16 and not any(c.isspace() or c in '\\()' for c in delimiter):
+                    closing = ')' + delimiter + '"'
+                    end = value.find(closing, open_paren + 1)
+                    end = len(value) if end == -1 else end + len(closing)
+                    literals.append(value[i:end])
+                    out.append('\x00L' + str(len(literals) - 1) + '\x00')
+                    i = end
+                    continue
+        if re.match(r'https?://', value[i:], flags=re.I):
+            end = i
+            while end < len(value) and not value[end].isspace() and value[end] not in '"\'<>;,)]}': end += 1
+            literals.append(value[i:end])
+            out.append('\x00L' + str(len(literals) - 1) + '\x00')
+            i = end
+            continue
+        if value.startswith('//', i):
+            end = value.find('\n', i)
+            out.append('[comment]')
+            i = len(value) if end == -1 else end
+            continue
+        if value.startswith('/*', i):
+            end = value.find('*/', i + 2)
+            out.append('[comment]')
+            i = len(value) if end == -1 else end + 2
+            continue
+        if value[i] in '"\'':
+            quote, end = value[i], i + 1
+            while end < len(value):
+                if value[end] == '\\': end += 2; continue
+                if value[end] == quote: end += 1; break
+                end += 1
+            literals.append(value[i:end])
+            out.append('\x00L' + str(len(literals) - 1) + '\x00')
+            i = end
+            continue
+        out.append(value[i])
+        i += 1
+    value = norm(''.join(out))
+    for index, literal in enumerate(literals): value = value.replace('\x00L' + str(index) + '\x00', literal)
     value = re.sub(r'(?i)localhost(?::\d+)?', 'configured local endpoint', value)
     value = re.sub(r'(?i)(port(?:InHostOrder)?\s*(?:=|:)?\s*)\d+', r'\1[redacted]', value)
     value = re.sub(r'\b(?:\d{1,3}\.){3}\d{1,3}\b', '[endpoint redacted]', value)
-    return re.sub(r'https?://\S+', '[external URL redacted]', value)
+    return re.sub(r"https?://[^\s\"'<>;,)\]}]+", '[external URL redacted]', value, flags=re.I)
 
 def mask_source(value):
     value = mask_condition(value)
@@ -58,6 +103,9 @@ class Validation:
         item = {'stage': stage, 'error': message}
         if details is not None: item['details'] = details
         self.errors.append(item)
+    @property
+    def status(self):
+        return 'PASS' if not self.errors else 'FAIL'
     def stage(self, name, function):
         started = time.monotonic()
         before = len(self.errors)
@@ -67,6 +115,186 @@ class Validation:
             result = None
         self.stages.append({'name': name, 'duration_seconds': round(time.monotonic() - started, 6), 'status': 'PASS' if len(self.errors) == before else 'FAIL'})
         return result
+
+def add_condition_samples(validation, path, conditions, actual_rows):
+    actual_by_key = {}
+    duplicates = []
+    for row in actual_rows:
+        match = re.match(r'(\d+) · ([^:]+):', norm(row[0]))
+        if not match: continue
+        key = (int(match.group(1)), match.group(2))
+        if key in actual_by_key:
+            duplicates.append({'line': key[0], 'kind': key[1]})
+        else:
+            actual_by_key[key] = (str(row[0]), norm(row[1]))
+    if duplicates: validation.fail('wspr_source', 'duplicate concrete sample rows', duplicates)
+    failures = []
+    for condition in conditions:
+        key = (condition['line'], condition['kind'])
+        actual = actual_by_key.get(key, ('<missing>', ''))
+        expected_code = str(key[0]) + ' · ' + key[1] + ': ' + condition['condition']
+        match = mask_condition(expected_code) == mask_condition(actual[0]) and actual[1] == branch_for(key[1])
+        sample = {'path': path, 'line': key[0], 'kind': key[1], 'input': condition['condition'], 'output': actual[0], 'match': match}
+        validation.samples.append(sample)
+        if not match: failures.append(sample)
+    if failures: validation.fail('wspr_source', 'concrete sample mismatch', failures)
+
+def merge_generation_entries(*groups):
+    merged = []
+
+    def complete(item):
+        return item.get('branch') is not None and item.get('report_path') is not None
+
+    def identity(item):
+        return (item.get('timestamp_utc'), item.get('head'), item.get('branch'), item.get('pr'), item.get('report_path'))
+
+    def same_legacy_scope(left, right):
+        def compatible(key):
+            return left.get(key) is None or right.get(key) is None or left.get(key) == right.get(key)
+        return (
+            left.get('timestamp_utc') == right.get('timestamp_utc')
+            and left.get('head') == right.get('head')
+            and left.get('pr') == right.get('pr')
+            and compatible('branch')
+            and compatible('report_path')
+        )
+
+    for group in groups:
+        for item in group:
+            if not item.get('timestamp_utc'):
+                merged.append(item)
+                continue
+            if complete(item):
+                exact_index = next((index for index, old in enumerate(merged) if complete(old) and identity(old) == identity(item)), None)
+                legacy_indices = [index for index, old in enumerate(merged) if not complete(old) and same_legacy_scope(old, item)]
+                target_index = exact_index if exact_index is not None else (legacy_indices[0] if legacy_indices else None)
+                if target_index is None:
+                    merged.append(item)
+                else:
+                    merged[target_index] = item
+                    merged = [
+                        old for index, old in enumerate(merged)
+                        if index == target_index or complete(old) or not same_legacy_scope(old, item)
+                    ]
+                continue
+            if any(complete(old) and same_legacy_scope(old, item) for old in merged):
+                continue
+            for index, old in enumerate(merged):
+                if not complete(old) and identity(old) == identity(item):
+                    merged[index] = item
+                    break
+            else:
+                merged.append(item)
+    return merged
+
+def retry_metrics(validation_entries, generation_entries, head, branch, pr, report_path, current_generation=None):
+    def matches(item):
+        return item.get('head') == head and item.get('branch') == branch and item.get('pr') == str(pr) and item.get('report_path') == str(report_path)
+    def current_entry(item):
+        return bool(current_generation and current_generation.get('head') == head and current_generation.get('branch') == branch and current_generation.get('pr') == str(pr) and current_generation.get('report_path') == str(report_path) and current_generation.get('generated_utc') and item.get('timestamp_utc') == current_generation['generated_utc'] and item.get('head') == head and item.get('pr') == str(pr) and item.get('branch', branch) == branch and item.get('report_path', str(report_path)) == str(report_path))
+    invalid_current = current_generation is None or not (current_generation.get('head') == head and current_generation.get('branch') == branch and current_generation.get('pr') == str(pr) and current_generation.get('report_path') == str(report_path) and current_generation.get('generated_utc'))
+    previous_validation = [item for item in validation_entries if matches(item)]
+    matching_generation = [] if invalid_current else [item for item in generation_entries if matches(item) or current_entry(item)]
+    current_logged = any(current_entry(item) for item in generation_entries)
+    historical_generation = sum(1 for item in generation_entries if not matches(item) and not current_entry(item) and ('branch' not in item or 'report_path' not in item))
+    generation_attempts = len(matching_generation) + (0 if current_logged else 1)
+    generation_retries = max(0, generation_attempts - 1)
+    excluded_generation = len(generation_entries) - len(matching_generation)
+    if invalid_current:
+        generation_attempts = generation_retries = None
+        excluded_generation = len(generation_entries)
+    return {'attempts': len(previous_validation) + 1, 'retries': len(previous_validation), 'generation_attempts': generation_attempts, 'generation_retries': generation_retries, 'excluded_validation_entries': len(validation_entries) - len(previous_validation), 'excluded_generation_entries': excluded_generation, 'historical_generation_entries': historical_generation, 'generation_log_entries': len(generation_entries), 'generation_identity_error': invalid_current, 'previous_validation': previous_validation}
+
+def provenance_error(text, pr, remote, offline):
+    text = html.unescape(str(text))
+    tag = r'[ \t]*(?:</?(?:code|span)>[ \t]*)*'
+    any_markup = r'(?:\s+|</?[A-Za-z][^>]*>|<!--[\s\S]*?-->)*'
+    label = r'remote(?:[ \t]+|-+)?read(?:[ \t]+|-+)?back'
+    claim_pattern = re.compile(r'PR[ ]+#' + tag + r'(\d+)' + tag + label + r'[ ]*:' + tag + r'([0-9a-fA-F]{40}(?!\w)|not checked in offline mode)', flags=re.I)
+    structural_tags = {'a', 'div', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'main', 'nav', 'ol', 'p', 'section', 'table', 'ul'}
+
+    def html_tag(position):
+        match = re.match(r'<(/?)([A-Za-z][A-Za-z0-9]*)\b[^>]*>', text[position:])
+        return (match.group(1), match.group(2).lower(), match.end()) if match else None
+
+    def valid_html_boundary(position):
+        while position < len(text) and text[position] in ' \t': position += 1
+        if position >= len(text) or text[position] in '\r\n': return True
+        tag_value = html_tag(position)
+        return bool(tag_value and tag_value[1] in structural_tags)
+
+    def valid_suffix(position):
+        while True:
+            while position < len(text) and text[position] in ' \t': position += 1
+            tag_value = html_tag(position)
+            if not tag_value or tag_value[1] not in {'code', 'span'}: break
+            position += tag_value[2]
+        if position >= len(text) or text[position] in '\r\n': return True
+        if text[position] in '.;,!?':
+            position += 1
+            if position >= len(text) or text[position] in ' \t\r\n': return True
+        if text[position] != '<': return False
+        tag_value = html_tag(position)
+        if not tag_value: return False
+        if tag_value[1] in {'code', 'span'}: return valid_suffix(position + tag_value[2])
+        return tag_value[1] in structural_tags and valid_html_boundary(position + tag_value[2])
+
+    claims = [match for match in claim_pattern.finditer(text) if valid_suffix(match.end())]
+    pr_count = len(re.findall(r'\bPR[ ]+#\d+\b', text))
+    remote_count = len(re.findall(r'\b' + label + r'\b', text, flags=re.I))
+    if offline and remote_count == 0:
+        if pr_count != 1 or not re.search(r'\bPR[ ]+#' + re.escape(str(pr)) + r'(?!\d)', text): return 'missing or ambiguous PR provenance'
+        if re.search(r'\bPR[ ]+#' + re.escape(str(pr)) + r'(?!\d)' + any_markup + r'remote(?=[^A-Za-z])', text, flags=re.I):
+            return 'malformed remote provenance label'
+        return None
+    if len(claims) != 1 or pr_count != 1 or remote_count != 1: return 'missing, malformed or ambiguous PR/remote provenance claim'
+    claim_pr, claim = claims[0].groups()
+    if claim_pr != str(pr): return 'missing or mismatched PR provenance'
+    if offline:
+        if claim != 'not checked in offline mode': return 'offline document claims remote provenance'
+        return None
+    if not remote or claim != remote: return 'missing or mismatched remote provenance'
+    return None
+
+def blob_provenance(head, name, blob, matches):
+    if not matches: return {'revision': 'unavailable — working tree differs', 'git_blob': 'n/a'}
+    return {'revision': head + ':' + name, 'git_blob': blob}
+
+def committed_document_blob(repo, name, head):
+    committed = subprocess.check_output(['git', '-C', str(repo), 'show', head + ':' + name])
+    local = (repo / name).read_bytes()
+    provenance = {'sha256': hashlib.sha256(committed).hexdigest(), 'head': head, 'git_blob': git(repo, 'rev-parse', head + ':' + name), 'matches': committed == local}
+    return committed, local, provenance
+
+def finalize_run(run, validation, errors, metrics):
+    status = 'PASS' if not errors else 'FAIL'
+    run.update({'status': status, 'errors': errors})
+    validation.update({'status': status, 'errors': errors})
+    validation.pop('wall_seconds', None)
+    validation.update(metrics)
+    return status
+
+def report_stage_metrics(validation, started, function):
+    inner_wall = round(time.monotonic() - started, 6)
+    validation.stage('report', lambda: function(inner_wall))
+    stage = next(item for item in validation.stages if item['name'] == 'report')
+    return inner_wall, stage
+
+def failure_report(errors, metrics):
+    body = json.dumps({'errors': errors, 'metrics': metrics}, ensure_ascii=False)
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{font:14px Arial,sans-serif;margin:24px}pre{white-space:pre-wrap}</style></head><body><main><h1>FAIL</h1><p>Report finalization did not complete.</p><pre>' + esc(body) + '</pre></main></body></html>'
+
+def write_text_with_atomic_fallback(path, text):
+    try:
+        path.write_text(text)
+        return
+    except Exception as direct_error:
+        temporary = path.with_name(path.name + '.recovery.tmp')
+        try:
+            temporary.write_text(text)
+            temporary.replace(path)
+        except Exception as fallback_error:
+            raise RuntimeError(f'{path}: direct write failed ({direct_error}); atomic fallback failed ({fallback_error})') from fallback_error
 
 def main():
     parser = argparse.ArgumentParser()
@@ -88,6 +316,7 @@ def main():
     user_text = args.base / 'final' / 'user-facing-documentation.txt'
     checklist_html = work / 'source-checklist.html'
     report_path = args.report
+    report_path.unlink(missing_ok=True)
     before_index = work / 'archive/pre-correction/index.html'
 
     def registers():
@@ -167,19 +396,21 @@ def main():
     def committed_documents():
         if not identity: return
         names = [DOC_ROOT + 'README.md', DOC_ROOT + 'specification.txt', DOC_ROOT + 'validate_specification.py']
+        head = identity['head']
+        provenance = {}
         for name in names:
-            committed = subprocess.check_output(['git', '-C', str(args.repo), 'show', 'HEAD:' + name])
-            local = (args.repo / name).read_bytes()
-            if committed != local: v.fail('documents_and_provenance', 'committed blob differs from working file', name)
-            text = committed.decode()
+            committed_bytes, local, item = committed_document_blob(args.repo, name, head)
+            if committed_bytes != local: v.fail('documents_and_provenance', 'committed blob differs from working file', name)
+            text = committed_bytes.decode()
             if args.ticket in text: v.fail('documents_and_provenance', 'ticket key leaked into committed documentation', name)
+            provenance[name] = item
         for name in names[:2]:
             text = (args.repo / name).read_text()
             for required in ['858 files and 37,212 conditions', '3,307 preprocessor conditions', '68 files and 3,262 conditions', '790 files and 33,950 conditions']:
                 if required not in text: v.fail('documents_and_provenance', 'missing register metadata', {'file': name, 'required': required})
             if 'final/documentation/README.md' not in text: v.fail('documents_and_provenance', 'missing exact validation report pointer', name)
             if '/common-volume/sdrpp-functional-spec/' in text: v.fail('documents_and_provenance', 'ambiguous handoff root', name)
-        return {name: digest(args.repo / name) for name in names}
+        return provenance
 
     committed = v.stage('documents_and_provenance', committed_documents)
 
@@ -194,15 +425,15 @@ def main():
         for name, text in [('index.html', index), ('README.md', readme_text), ('user-facing-documentation.txt', user)]:
             if 'Source basis: final branch tip <code>' + head + '</code>' not in text and 'Source basis: final branch tip ' + head not in text:
                 v.fail('documents_and_provenance', 'wrong source basis in final document', name)
-            if 'PR #' + str(args.pr) not in text or (remote not in text if remote else 'not checked in offline mode' not in text):
-                v.fail('documents_and_provenance', 'wrong PR/remote provenance in final document', name)
+            error = provenance_error(text, args.pr, remote, args.offline)
+            if error: v.fail('documents_and_provenance', error, name)
         if not re.search(r'Head:\s*(?:<code>)?' + re.escape(head) + r'(?:</code>)?', checklist_text):
             v.fail('documents_and_provenance', 'source checklist HTML has wrong head')
         generations = []
         for name in ['reviewer-correction-generation.json', 'final-fix-generation.json']:
             value = json.loads((work / name).read_text())
             generations.append(value)
-            if value.get('head') != head or value.get('remote_sha') != remote or value.get('pr') != str(args.pr) or value.get('report_path') != str(report_path) or value.get('status') != 'PASS':
+            if value.get('head') != head or value.get('branch') != args.branch or not value.get('generated_utc') or value.get('remote_sha') != remote or value.get('pr') != str(args.pr) or value.get('report_path') != str(report_path) or value.get('status') != 'PASS':
                 v.fail('documents_and_provenance', 'generation metadata is not for exact pushed tip', {'file': name, 'generation': value})
         for name in ['source-checklist.json', 'review-fix-scope.json', 'review-fix-inventory.json']:
             value = json.loads((work / name).read_text())
@@ -330,10 +561,7 @@ def main():
             selected = [c for c in reg['by_path']['misc_modules/reports_monitor/src/main.cpp']['conditions'] if c['line'] in {72, 73, 74, 268, 319, 381, 398, 447}]
             block = re.search(r'<div class="file-basis"><h4 class="path" data-file-basis="misc_modules/reports_monitor/src/main\.cpp">(.*?)</div>', artifact['document'], re.S)
             actual_rows = re.findall(r'<li><code>(.*?)</code> — (.*?)</li>', block.group(1), re.S) if block else []
-            actual_by_line = {int(re.match(r'(\d+)', norm(row[0])).group(1)): norm(row[0]) for row in actual_rows if re.match(r'(\d+)', norm(row[0]))}
-            for condition in selected:
-                actual = actual_by_line.get(condition['line'], '<missing>')
-                v.samples.append({'path': 'misc_modules/reports_monitor/src/main.cpp', 'line': condition['line'], 'kind': condition['kind'], 'input': condition['condition'], 'output': actual, 'match': mask_condition(condition['condition']) in mask_condition(actual)})
+            add_condition_samples(v, str(path.relative_to(args.repo)), selected, actual_rows)
         return {'timeout_lines': timeout, 'state_lines': states, 'duration_lines': duration}
 
     wspr = v.stage('wspr_source', wspr_source)
@@ -350,7 +578,11 @@ def main():
             if not path.exists():
                 v.fail('artifact_metadata', 'artifact is missing', str(path))
             else:
-                v.artifacts.append({'path': str(path), 'bytes': path.stat().st_size, 'sha256': digest(path)})
+                item = {'path': str(path), 'bytes': path.stat().st_size, 'sha256': digest(path)}
+                for name, provenance in (committed or {}).items():
+                    if path == args.repo / name:
+                        item.update(blob_provenance(provenance['head'], name, provenance['git_blob'], provenance['matches']))
+                v.artifacts.append(item)
         if before_index.exists(): v.artifacts.append({'path': str(before_index), 'bytes': before_index.stat().st_size, 'sha256': digest(before_index)})
         items = generation.get('artifacts') if generation else None
         if not isinstance(items, list) or not items:
@@ -372,27 +604,81 @@ def main():
 
     metadata = v.stage('artifact_metadata', artifact_metadata)
 
-    def write_report():
-        wall = round(time.monotonic() - started, 6)
+    report_state = {}
+    snapshot_names = ['reviewer-correction-generation.json', 'final-fix-generation.json', 'current-validation.json', 'final-verification.json', 'validation-metrics.json']
+    snapshot_artifact_names = snapshot_names + ['final-verification-run.txt', 'final-git-status.txt', 'final-git-diff.txt', 'report-metrics.json', 'reviewer-correction-validation-log.jsonl']
+    validation_path = work / 'current-validation.json'
+    log_path = work / 'reviewer-correction-validation-log.jsonl'
+
+    def refresh_report_artifacts(include_current_validation, include_report_metrics=True):
+        managed_paths = {str(work / name) for name in snapshot_artifact_names}
+        retained = [item for item in v.artifacts if item['path'] not in managed_paths]
+        refreshed = []
+        for name in snapshot_artifact_names:
+            if name == 'current-validation.json' and not include_current_validation: continue
+            if name == 'report-metrics.json' and not include_report_metrics: continue
+            path = work / name
+            if path.exists():
+                refreshed.append({'path': str(path), 'bytes': path.stat().st_size, 'sha256': digest(path)})
+        v.artifacts[:] = retained + refreshed
+
+    def write_report(metrics=None, inner_wall=None):
         generation_data = generation or {}
-        log_path = work / 'reviewer-correction-validation-log.jsonl'
-        previous = [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()] if log_path.exists() else []
-        attempts = len(previous) + 1
-        retries = max(0, attempts - 1)
-        generation_log = work / 'reviewer-correction-generation-log.jsonl'
-        generation_attempts = len([line for line in generation_log.read_text().splitlines() if line.strip()]) if generation_log.exists() else 0
-        status = 'PASS' if not v.errors else 'FAIL'
-        run = {'timestamp_utc': datetime.now(timezone.utc).isoformat(), 'status': status, 'branch': args.branch, 'head': identity['head'] if identity else git(args.repo, 'rev-parse', 'HEAD'), 'remote_sha': identity['remote_sha'] if identity else '', 'attempt': attempts, 'retries': retries, 'wall_seconds': wall, 'errors': v.errors}
-        with log_path.open('a') as handle: handle.write(json.dumps(run, ensure_ascii=False) + '\n')
-        validation = {'status': status, 'branch': args.branch, 'head': run['head'], 'remote_sha': run['remote_sha'], 'pr': args.pr, 'report_path': str(report_path), 'wall_seconds': wall, 'attempts': attempts, 'retries': retries, 'generation_attempts': generation_attempts, 'stages': v.stages, 'errors': v.errors, 'exceptions': v.exceptions, 'counts': {'complete': FULL, 'detailed': DETAILED, 'inventory_only': INVENTORY_ONLY}, 'artifacts': v.artifacts, 'tables_affected': 'n/a', 'application_source_changes': 0, 'end_to_end_tests': 'skipped — documentation-only'}
-        (work / 'current-validation.json').write_text(json.dumps(validation, ensure_ascii=False, indent=2) + '\n')
+        if metrics is None:
+            wall = inner_wall if inner_wall is not None else round(time.monotonic() - started, 6)
+            head = identity['head'] if identity else git(args.repo, 'rev-parse', 'HEAD')
+            previous_entries = [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()] if log_path.exists() else []
+            generation_groups = []
+            for log_name in ['reviewer-correction-generation-log.jsonl', 'correction-generation-log.jsonl']:
+                generation_log = work / log_name
+                generation_groups.append([json.loads(line) for line in generation_log.read_text().splitlines() if line.strip()] if generation_log.exists() else [])
+            generation_entries = merge_generation_entries(*generation_groups)
+            retry = retry_metrics(previous_entries, generation_entries, head, args.branch, args.pr, str(report_path), current_generation=generation)
+            previous = retry['previous_validation']
+            attempts, retries = retry['attempts'], retry['retries']
+            generation_attempts = retry['generation_attempts']
+            status = v.status
+            run = {'timestamp_utc': datetime.now(timezone.utc).isoformat(), 'status': status, 'branch': args.branch, 'head': head, 'remote_sha': identity['remote_sha'] if identity else '', 'pr': args.pr, 'report_path': str(report_path), 'attempt': attempts, 'retries': retries, 'wall_seconds': wall, 'errors': v.errors}
+            validation = {'status': status, 'branch': args.branch, 'head': run['head'], 'remote_sha': run['remote_sha'], 'pr': args.pr, 'report_path': str(report_path), 'wall_seconds': wall, 'attempts': attempts, 'retries': retries, 'generation_attempts': generation_attempts, 'generation_retries': retry['generation_retries'], 'retry_scope': 'validation and historical generation=exact HEAD + branch + PR + report path; current generation log linked by timestamp; unlabeled historical generation entries excluded', 'excluded_validation_entries': retry['excluded_validation_entries'], 'excluded_generation_entries': retry['excluded_generation_entries'], 'historical_generation_entries': retry['historical_generation_entries'], 'generation_log_entries': retry['generation_log_entries'], 'generation_identity_error': retry['generation_identity_error'], 'stages': v.stages, 'errors': v.errors, 'exceptions': v.exceptions, 'counts': {'complete': FULL, 'detailed': DETAILED, 'inventory_only': INVENTORY_ONLY}, 'artifacts': v.artifacts, 'tables_affected': 'n/a', 'application_source_changes': 0, 'end_to_end_tests': 'skipped — documentation-only'}
+            report_state.update({'wall': wall, 'retry': retry, 'previous': previous, 'attempts': attempts, 'retries': retries, 'generation_attempts': generation_attempts, 'status': status, 'run': run, 'validation': validation})
+        else:
+            if not report_state:
+                if not v.errors: v.fail('report_finalize', 'preliminary report state is unavailable')
+                wall = metrics['inner_wall_seconds']
+                head = identity['head'] if identity else git(args.repo, 'rev-parse', 'HEAD')
+                retry = retry_metrics([], [], head, args.branch, args.pr, str(report_path), current_generation=None)
+                previous = []
+                attempts, retries = retry['attempts'], retry['retries']
+                generation_attempts = retry['generation_attempts']
+                run = {'timestamp_utc': datetime.now(timezone.utc).isoformat(), 'status': 'FAIL', 'branch': args.branch, 'head': head, 'remote_sha': identity['remote_sha'] if identity else '', 'pr': args.pr, 'report_path': str(report_path), 'attempt': attempts, 'retries': retries, 'wall_seconds': wall, 'errors': v.errors}
+                validation = {'status': 'FAIL', 'branch': args.branch, 'head': run['head'], 'remote_sha': run['remote_sha'], 'pr': args.pr, 'report_path': str(report_path), 'wall_seconds': wall, 'attempts': attempts, 'retries': retries, 'generation_attempts': generation_attempts, 'generation_retries': retry['generation_retries'], 'retry_scope': 'validation and historical generation=exact HEAD + branch + PR + report path; current generation log linked by timestamp; unlabeled historical generation entries excluded', 'excluded_validation_entries': retry['excluded_validation_entries'], 'excluded_generation_entries': retry['excluded_generation_entries'], 'historical_generation_entries': retry['historical_generation_entries'], 'generation_log_entries': retry['generation_log_entries'], 'generation_identity_error': retry['generation_identity_error'], 'stages': v.stages, 'errors': v.errors, 'exceptions': v.exceptions, 'counts': {'complete': FULL, 'detailed': DETAILED, 'inventory_only': INVENTORY_ONLY}, 'artifacts': v.artifacts, 'tables_affected': 'n/a', 'application_source_changes': 0, 'end_to_end_tests': 'skipped — documentation-only'}
+                report_state.update({'wall': wall, 'retry': retry, 'previous': previous, 'attempts': attempts, 'retries': retries, 'generation_attempts': generation_attempts, 'status': 'FAIL', 'run': run, 'validation': validation})
+            wall, retry, previous = report_state['wall'], report_state['retry'], report_state['previous']
+            attempts, retries = report_state['attempts'], report_state['retries']
+            generation_attempts, run = report_state['generation_attempts'], report_state['run']
+            validation = report_state['validation']
+            status = finalize_run(run, validation, v.errors, metrics)
+            validation['stages'] = v.stages
+            encoded_run = json.dumps(run, ensure_ascii=False)
+            if report_state.get('logged'):
+                entries = [line for line in log_path.read_text().splitlines() if line.strip()]
+                if entries: entries[-1] = encoded_run
+                else: entries = [encoded_run]
+                log_path.write_text('\n'.join(entries) + '\n')
+            else:
+                with log_path.open('a') as handle: handle.write(encoded_run + '\n')
+                report_state['logged'] = True
         artifact_summary = {key: value for key, value in artifact.items() if key not in {'document', 'tx'}} if artifact else None
         snapshot = {'status': status, 'branch': args.branch, 'head': run['head'], 'remote_sha': run['remote_sha'], 'pr': args.pr, 'report_path': str(report_path), 'artifact': artifact_summary, 'counts': validation['counts'], 'errors': v.errors}
-        snapshot_names = ['reviewer-correction-generation.json', 'final-fix-generation.json', 'current-validation.json', 'final-verification.json', 'validation-metrics.json']
-        for name in snapshot_names[3:]: (work / name).write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + '\n')
-        (work / 'final-verification-run.txt').write_text(status + ' exact head=' + run['head'] + '; see final-verification.json; report=' + str(report_path) + '\n')
-        (work / 'final-git-status.txt').write_text(git(args.repo, 'status', '--short', '--branch') + '\n')
-        (work / 'final-git-diff.txt').write_text(git(args.repo, 'diff', '--stat', 'origin/master') + '\n')
+        if metrics is not None:
+            for name in snapshot_names[3:]: (work / name).write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + '\n')
+            (work / 'final-verification-run.txt').write_text(status + ' exact head=' + run['head'] + '; see final-verification.json; report=' + str(report_path) + '\n')
+            (work / 'final-git-status.txt').write_text(git(args.repo, 'status', '--short', '--branch') + '\n')
+            (work / 'final-git-diff.txt').write_text(git(args.repo, 'diff', '--stat', 'origin/master') + '\n')
+            refresh_report_artifacts(False, include_report_metrics=False)
+            validation['artifacts'] = list(v.artifacts)
+            validation_path.write_text(json.dumps(validation, ensure_ascii=False, indent=2) + '\n')
+            (work / 'report-metrics.json').write_text(json.dumps(metrics, ensure_ascii=False, indent=2) + '\n')
         before_snapshots, after_snapshots = {}, {}
         for name in snapshot_names:
             archived = work / 'archive/pre-correction' / name
@@ -430,10 +716,9 @@ def main():
             ['B5 — Role/Source provenance', (f"{before.get('blank_provenance')}/{before.get('conditions')} rows blank; sample {before_sample.get('path')}:{before_sample.get('line')} Role={before_sample.get('role')}; Source={before_sample.get('source')}" if before else 'missing'), (f"{artifact['provenance_rows']}/{artifact['conditions']} rows populated; {artifact['blank_provenance']} blank; sample {after_sample.get('path')}:{after_sample.get('line')}: {after_sample.get('input')} → {after_sample.get('output')}" if artifact and after_sample else 'missing'), finding_status(artifact and artifact['provenance_rows'] == artifact['conditions'] and artifact['blank_provenance'] == 0)]
         ]
         stage_rows = [['generation', generation_data.get('status', 'FAIL'), f"{generation_data.get('duration_seconds', 0):.6f} s"]] + [[stage['name'], stage['status'], f"{stage['duration_seconds']:.6f} s"] for stage in v.stages]
-        for name in snapshot_names + ['final-verification-run.txt', 'final-git-status.txt', 'final-git-diff.txt']:
-            path = work / name
-            if path.exists() and str(path) not in {item['path'] for item in v.artifacts}: v.artifacts.append({'path': str(path), 'bytes': path.stat().st_size, 'sha256': digest(path)})
-        artifact_rows = [[item['path'], f"{item['bytes']:,}", item['sha256']] for item in v.artifacts]
+        if metrics is not None:
+            refresh_report_artifacts(True)
+        artifact_rows = [[item['path'], item.get('revision', 'n/a'), item.get('git_blob', 'n/a'), f"{item['bytes']:,}", item['sha256']] for item in v.artifacts]
         sample_rows = [[item['path'], item['line'], item['kind'], item['input'], item['output'], 'PASS' if item['match'] else 'FAIL'] for item in v.samples]
         if before_sample and after_sample: sample_rows.append([before_sample['path'] + ' → ' + after_sample['path'], str(before_sample['line']) + ' → ' + str(after_sample['line']), before_sample['kind'] + ' → ' + after_sample['kind'], 'Before Role=' + before_sample['role'] + '; Source=' + before_sample['source'], 'After ' + after_sample['input'] + ' → ' + after_sample['output'], 'PASS' if after_sample['match'] else 'FAIL'])
         snapshot_rows = [[name, before_snapshots.get(name, {}).get('head', 'missing'), before_snapshots.get(name, {}).get('status', 'missing'), after_snapshots.get(name, {}).get('head', 'missing'), after_snapshots.get(name, {}).get('status', 'missing')] for name in snapshot_names]
@@ -444,8 +729,8 @@ def main():
             return ''.join(out)
         css = ':root{color-scheme:light}body{margin:0;background:#f8fafc;color:#172033;font:14px/1.45 Arial,Helvetica,sans-serif}main{max-width:1500px;margin:0 auto;padding:24px}h1,h2,h3{color:#075985}table{border-collapse:collapse;width:100%;margin:8px 0 16px}th,td{border:1px solid #cbd5e1;padding:6px;text-align:left;vertical-align:top}th{background:#e2e8f0}.pass{color:#166534;font-weight:bold}.fail{color:#b91c1c;font-weight:bold}code{font-family:monospace;overflow-wrap:anywhere}td{overflow-wrap:anywhere}.meta{color:#475569}'
         out = ['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(args.ticket) + ' B1–B5 correction validation report</title><style>' + css + '</style></head><body><main>']
-        out.append('<h1>' + esc(args.ticket) + ' B1–B5 correction validation report</h1><p class="meta">' + status + ' · validation wall ' + f'{wall:.6f}' + ' s · generation wall ' + f"{generation_data.get('duration_seconds', 0):.6f}" + ' s · attempts ' + str(attempts) + ' · retries ' + str(retries) + '</p>')
-        metadata_rows = [('Repository', args.compare_repo), ('Branch', args.branch), ('Pushed HEAD', run['head']), ('Remote branch tip', run['remote_sha']), ('PR', '#' + str(args.pr) + ' ' + (identity['pr']['state'] if identity else 'unknown')), ('PR head', identity['pr']['headRefOid'] if identity else 'unknown'), ('Final artifact', str(final_index)), ('Report', str(report_path)), ('Generated UTC', run['timestamp_utc'])]
+        out.append('<h1>' + esc(args.ticket) + ' B1–B5 correction validation report</h1><p class="meta">' + status + ' · inner validation wall (pre-report) ' + f'{wall:.6f}' + ' s · report stage ' + f"{metrics['report_stage_seconds'] if metrics else 0:.6f}" + ' s · outer wall (through report stage) ' + f"{metrics['outer_wall_seconds'] if metrics else wall:.6f}" + ' s · generation wall ' + f"{generation_data.get('duration_seconds', 0):.6f}" + ' s · attempts ' + str(attempts) + ' · retries ' + str(retries) + '</p>')
+        metadata_rows = [('Repository', args.compare_repo), ('Branch', args.branch), ('Pushed HEAD', run['head']), ('Remote branch tip', run['remote_sha']), ('PR', '#' + str(args.pr) + ' ' + (identity['pr']['state'] if identity else 'unknown')), ('PR head', identity['pr']['headRefOid'] if identity else 'unknown'), ('Final artifact', str(final_index)), ('Report', str(report_path)), ('Generated UTC', run['timestamp_utc']), ('Inner validation wall (pre-report)', f'{wall:.6f} s'), ('Report stage', f"{metrics['report_stage_seconds'] if metrics else 0:.6f} s"), ('Outer wall (through report stage; before metric finalization)', f"{metrics['outer_wall_seconds'] if metrics else wall:.6f} s")]
         out.append('<h2>Exact snapshot</h2>' + table(['Field', 'Value'], metadata_rows))
         out.append('<h2>Count in / count out and deltas</h2>' + table(['Input', 'Count in', 'Count out', 'Delta', 'Assessment'], counts_rows))
         out.append('<h2>Blocking findings B1–B5</h2>' + table(['Finding', 'Before — archived c5 artifact', 'After — exact pushed tip', 'Result'], finding_rows))
@@ -453,17 +738,92 @@ def main():
         out.append('<h2>Snapshot provenance by artifact</h2>' + table(['Artifact', 'Before head', 'Before status', 'After head', 'After status'], snapshot_rows))
         if wspr: out.append('<h2>WSPR actual behavior</h2>' + table(['Source', 'Verified behavior'], [['misc_modules/reports_monitor/src/main.cpp:575-578', wspr['timeout_lines']], ['misc_modules/reports_monitor/src/main.cpp:919-931', wspr['state_lines']], ['misc_modules/reports_monitor/src/main.cpp:929-931', wspr['duration_lines']]]))
         out.append('<h2>Generation and validation stages</h2>' + table(['Stage', 'Status', 'Duration'], stage_rows))
-        out.append('<h2>Artifacts and SHA-256</h2>' + table(['Path', 'Bytes', 'SHA-256'], artifact_rows))
+        out.append('<h2>Artifacts, Git blob provenance and SHA-256</h2>' + table(['Path', 'Revision', 'Git blob', 'Bytes', 'SHA-256'], artifact_rows))
         out.append('<h2>Errors, retries, skips and data quality</h2>')
         previous_failures = [{'attempt': item.get('attempt'), 'head': item.get('head'), 'errors': item.get('errors', [])} for item in previous if item.get('status') != 'PASS']
-        observations = [('Current errors', json.dumps(v.errors, ensure_ascii=False)), ('Previous failed runs', json.dumps(previous_failures, ensure_ascii=False)), ('Retries', f'{retries} validation retries; {max(0, generation_attempts - 1)} generation retries derived from persistent logs'), ('Skips', 'Application build, deployment, runtime/end-to-end tests, live-environment tests and database checks: n/a for documentation-only work'), ('Tables affected', 'n/a — documentation-only'), ('Application source changes', '0'), ('Data quality', 'Static source identity and HTML validation only; no runtime branch coverage. The historical 40 ambiguous / 64 kind-difference / 4 unmatched rows are accepted only as exceptions of the retired 633-file mapping, not as detailed-register mismatches. The approved 68-file register is rendered directly and checked 3,262/3,262. Inventory-only conditions remain accounted for but are not promoted.'), ('Unmatched current exceptions', str(len(v.exceptions))), ('PR status', (identity['pr']['state'] + '; head=' + identity['pr']['headRefOid'] if identity else 'unknown'))]
+        retry_observation = f'{retries} validation retries; generation retries={retry["generation_retries"] if retry["generation_retries"] is not None else "n/a"}; validation and historical generation scope=exact HEAD + branch + PR + report path; merged legacy/current generation log entries={retry["generation_log_entries"]}; unlabeled historical={retry["historical_generation_entries"]}; excluded entries={retry["excluded_validation_entries"]} validation / {retry["excluded_generation_entries"]} generation'
+        wall_observation = f'Inner pre-report={wall:.6f} s; report stage={metrics["report_stage_seconds"] if metrics else 0:.6f} s; outer through report stage={metrics["outer_wall_seconds"] if metrics else wall:.6f} s; outer boundary excludes final metric refresh'
+        observations = [('Current errors', json.dumps(v.errors, ensure_ascii=False)), ('Previous failed runs', json.dumps(previous_failures, ensure_ascii=False)), ('Retries', retry_observation), ('Wall boundaries', wall_observation), ('Skips', 'Application build, deployment, runtime/end-to-end tests, live-environment tests and database checks: n/a for documentation-only work'), ('Tables affected', 'n/a — documentation-only'), ('Application source changes', '0'), ('Data quality', 'Static source identity and HTML validation only; no runtime branch coverage. The historical 40 ambiguous / 64 kind-difference / 4 unmatched rows are accepted only as exceptions of the retired 633-file mapping, not as detailed-register mismatches. The approved 68-file register is rendered directly and checked 3,262/3,262. Inventory-only conditions remain accounted for but are not promoted.'), ('Unmatched current exceptions', str(len(v.exceptions))), ('PR status', (identity['pr']['state'] + '; head=' + identity['pr']['headRefOid'] if identity else 'unknown'))]
         out.append(table(['Observation', 'Value'], observations))
         out.append('</main></body></html>')
-        report_path.write_text(''.join(out))
-        return report_path
+        if metrics is not None: report_path.write_text(''.join(out))
+        return wall
 
-    v.stage('report', write_report)
-    print(json.dumps({'status': 'PASS' if not v.errors else 'FAIL', 'report': str(report_path), 'head': identity['head'] if identity else '', 'remote_sha': identity['remote_sha'] if identity else '', 'errors': v.errors, 'stages': v.stages, 'wall_seconds': round(time.monotonic() - started, 6)}, ensure_ascii=False, indent=2))
+    def recover_final_failure():
+        if report_state:
+            run = report_state['run']
+            validation = report_state['validation']
+        else:
+            head = identity['head'] if identity else ''
+            remote = identity['remote_sha'] if identity else ''
+            run = {'timestamp_utc': datetime.now(timezone.utc).isoformat(), 'status': 'FAIL', 'branch': args.branch, 'head': head, 'remote_sha': remote, 'pr': args.pr, 'report_path': str(report_path), 'errors': v.errors}
+            validation = {'status': 'FAIL', 'branch': args.branch, 'head': head, 'remote_sha': remote, 'pr': args.pr, 'report_path': str(report_path), 'errors': v.errors, 'stages': v.stages, 'counts': {'complete': FULL, 'detailed': DETAILED, 'inventory_only': INVENTORY_ONLY}, 'artifacts': list(v.artifacts)}
+        finalize_run(run, validation, v.errors, metrics)
+        validation['stages'] = v.stages
+        encoded_run = json.dumps(run, ensure_ascii=False)
+        log_error = None
+        try:
+            if report_state.get('logged') and log_path.exists():
+                entries = [line for line in log_path.read_text().splitlines() if line.strip()]
+                if entries: entries[-1] = encoded_run
+                else: entries = [encoded_run]
+                log_text = '\n'.join(entries) + '\n'
+            else:
+                log_text = log_path.read_text() if log_path.exists() else ''
+                if log_text and not log_text.endswith('\n'): log_text += '\n'
+                log_text += encoded_run + '\n'
+            write_text_with_atomic_fallback(log_path, log_text)
+            report_state['logged'] = True
+        except Exception as error:
+            log_error = error
+            v.fail('report_finalize_log', type(error).__name__ + ': ' + str(error))
+        def discard_recovery_file(path):
+            for candidate in (path, path.with_name(path.name + '.recovery.tmp')):
+                try: candidate.unlink()
+                except FileNotFoundError: pass
+                except Exception as error: v.fail('report_finalize_cleanup', type(error).__name__ + ': ' + str(error))
+        artifact_summary = {key: value for key, value in artifact.items() if key not in {'document', 'tx'}} if artifact else None
+        snapshot = {'status': run['status'], 'branch': args.branch, 'head': run['head'], 'remote_sha': run.get('remote_sha', ''), 'pr': args.pr, 'report_path': str(report_path), 'artifact': artifact_summary, 'counts': validation.get('counts', {'complete': FULL, 'detailed': DETAILED, 'inventory_only': INVENTORY_ONLY}), 'errors': v.errors}
+        for name in snapshot_names[3:]:
+            try:
+                write_text_with_atomic_fallback(work / name, json.dumps(snapshot, ensure_ascii=False, indent=2) + '\n')
+            except Exception as error:
+                v.fail('report_finalize_snapshot', type(error).__name__ + ': ' + str(error))
+                discard_recovery_file(work / name)
+        try:
+            write_text_with_atomic_fallback(work / 'final-verification-run.txt', run['status'] + ' exact head=' + run['head'] + '; see final-verification.json; report=' + str(report_path) + '\n')
+        except Exception as error:
+            v.fail('report_finalize_run_snapshot', type(error).__name__ + ': ' + str(error))
+            discard_recovery_file(work / 'final-verification-run.txt')
+        refresh_report_artifacts(False, include_report_metrics=False)
+        if log_error is not None:
+            v.artifacts[:] = [item for item in v.artifacts if item['path'] != str(log_path)]
+        validation['artifacts'] = list(v.artifacts)
+        try:
+            write_text_with_atomic_fallback(validation_path, json.dumps(validation, ensure_ascii=False, indent=2) + '\n')
+        except Exception as error:
+            v.fail('report_finalize_validation', type(error).__name__ + ': ' + str(error))
+            discard_recovery_file(validation_path)
+
+    inner_wall, report_stage = report_stage_metrics(v, started, lambda inner: write_report(inner_wall=inner))
+    metrics = {'inner_wall_seconds': inner_wall, 'report_stage_seconds': report_stage['duration_seconds'], 'outer_wall_seconds': round(time.monotonic() - started, 6)}
+    try:
+        write_report(metrics)
+    except Exception as error:
+        v.fail('report_finalize', type(error).__name__ + ': ' + str(error))
+        try:
+            write_report(metrics)
+        except Exception as persist_error:
+            v.fail('report_finalize_persist', type(persist_error).__name__ + ': ' + str(persist_error))
+            try:
+                recover_final_failure()
+            except Exception as recovery_error:
+                v.fail('report_finalize_recovery', type(recovery_error).__name__ + ': ' + str(recovery_error))
+            try:
+                report_path.write_text(failure_report(v.errors, metrics))
+            except Exception as report_error:
+                v.fail('report_finalize_html', type(report_error).__name__ + ': ' + str(report_error))
+    print(json.dumps({'status': v.status, 'report': str(report_path), 'head': identity['head'] if identity else '', 'remote_sha': identity['remote_sha'] if identity else '', 'errors': v.errors, 'stages': v.stages, 'inner_wall_seconds': inner_wall, 'report_stage_seconds': report_stage['duration_seconds'], 'outer_wall_seconds': metrics['outer_wall_seconds'], 'process_wall_seconds': round(time.monotonic() - started, 6)}, ensure_ascii=False, indent=2))
     raise SystemExit(0 if not v.errors else 1)
 
 if __name__ == '__main__': main()
