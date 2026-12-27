@@ -21,7 +21,7 @@ def norm(value):
     return re.sub(r'\s+', ' ', html.unescape(str(value))).strip()
 
 def mask_condition(value):
-    value = html.unescape(str(value))
+    value = str(value)
     literals, out = [], []
     i = 0
     while i < len(value):
@@ -66,7 +66,7 @@ def mask_condition(value):
             continue
         out.append(value[i])
         i += 1
-    value = norm(''.join(out))
+    value = re.sub(r'\s+', ' ', ''.join(out)).strip()
     for index, literal in enumerate(literals): value = value.replace('\x00L' + str(index) + '\x00', literal)
     value = re.sub(r'(?i)localhost(?::\d+)?', 'configured local endpoint', value)
     value = re.sub(r'(?i)(port(?:InHostOrder)?\s*(?:=|:)?\s*)\d+', r'\1[redacted]', value)
@@ -126,7 +126,7 @@ def add_condition_samples(validation, path, conditions, actual_rows):
         if key in actual_by_key:
             duplicates.append({'line': key[0], 'kind': key[1]})
         else:
-            actual_by_key[key] = (str(row[0]), norm(row[1]))
+            actual_by_key[key] = (html.unescape(str(row[0])), norm(row[1]))
     if duplicates: validation.fail('wspr_source', 'duplicate concrete sample rows', duplicates)
     failures = []
     for condition in conditions:
@@ -516,14 +516,14 @@ def main():
                 continue
             for condition, actual, source in zip(expected['conditions'], rows, sources):
                 expected_code = str(condition['line']) + ' · ' + condition['kind'] + ': ' + condition['condition']
-                if mask_condition(expected_code) != mask_condition(actual[0]) or norm(actual[1]) != branch_for(condition['kind']):
+                if mask_condition(expected_code) != mask_condition(html.unescape(actual[0])) or norm(actual[1]) != branch_for(condition['kind']):
                     mismatches.append({'path': path, 'line': condition['line'], 'kind': condition['kind'], 'expected': expected_code, 'actual': actual})
                 if not norm(source[0]) or not norm(source[1]):
                     mismatches.append({'path': path, 'line': condition['line'], 'kind': condition['kind'], 'error': 'blank rendered Role/Source'})
-                elif mask_source(condition.get('role', '')) != mask_source(source[0]) or mask_source(condition.get('source', '')) != mask_source(source[1]):
+                elif mask_source(condition.get('role', '')) != mask_source(html.unescape(source[0])) or mask_source(condition.get('source', '')) != mask_source(html.unescape(source[1])):
                     mismatches.append({'path': path, 'line': condition['line'], 'kind': condition['kind'], 'expected_role': condition.get('role', ''), 'actual_role': source[0], 'expected_source': condition.get('source', ''), 'actual_source': source[1]})
                 if provenance_sample is None:
-                    provenance_sample = {'path': path, 'line': condition['line'], 'kind': condition['kind'], 'input': 'Role: ' + condition.get('role', '') + '; Source: ' + condition.get('source', ''), 'output': 'Role: ' + norm(source[0]) + '; Source: ' + norm(source[1]), 'match': mask_source(condition.get('role', '')) == mask_source(source[0]) and mask_source(condition.get('source', '')) == mask_source(source[1])}
+                    provenance_sample = {'path': path, 'line': condition['line'], 'kind': condition['kind'], 'input': 'Role: ' + condition.get('role', '') + '; Source: ' + condition.get('source', ''), 'output': 'Role: ' + norm(source[0]) + '; Source: ' + norm(source[1]), 'match': mask_source(condition.get('role', '')) == mask_source(html.unescape(source[0])) and mask_source(condition.get('source', '')) == mask_source(html.unescape(source[1]))}
         if actual_conditions != DETAILED[1]: v.fail('final_html', 'detailed condition row count mismatch', actual_conditions)
         rendered_sources = re.findall(r'<p class="condition-source"><b>Role:</b> (.*?)<br><b>Source:</b> <code>(.*?)</code></p>', document, re.S)
         blank_provenance = sum(not norm(role) or not norm(source) for role, source in rendered_sources)

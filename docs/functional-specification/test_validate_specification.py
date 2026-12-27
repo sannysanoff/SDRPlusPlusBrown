@@ -77,6 +77,40 @@ class ConcreteSampleTests(unittest.TestCase):
         self.assertEqual([sample['output'] for sample in validation.samples], ['398 · else: else', "398 · if: c == ' '"])
         self.assertTrue(all(sample['match'] for sample in validation.samples))
 
+    def test_html_escaped_actual_sample_is_unescaped_for_report(self):
+        validation = validator.Validation()
+        conditions = [{'line': 398, 'kind': 'if', 'condition': "c == ' '"}]
+        rows = [('398 · if: c == &#x27; &#x27;', 'entered/body or iteration')]
+        validator.add_condition_samples(validation, 'example.cpp', conditions, rows)
+        self.assertEqual(validation.status, 'PASS')
+        self.assertEqual(validation.samples[0]['output'], "398 · if: c == ' '")
+
+    def test_html_entity_decoding_is_not_applied_twice_to_comparison(self):
+        validation = validator.Validation()
+        conditions = [{'line': 398, 'kind': 'if', 'condition': 'value == "&"'}]
+        rows = [('398 · if: value == &quot;&amp;amp;&quot;', 'entered/body or iteration')]
+        validator.add_condition_samples(validation, 'example.cpp', conditions, rows)
+        self.assertEqual(validation.status, 'FAIL')
+        self.assertFalse(validation.samples[0]['match'])
+        self.assertEqual(validation.samples[0]['output'], '398 · if: value == "&amp;"')
+
+    def test_unquoted_nested_entity_mismatch_does_not_false_pass(self):
+        validation = validator.Validation()
+        conditions = [{'line': 398, 'kind': 'if', 'condition': 'a & b'}]
+        rows = [('398 · if: a &amp;amp; b', 'entered/body or iteration')]
+        validator.add_condition_samples(validation, 'example.cpp', conditions, rows)
+        self.assertEqual(validation.status, 'FAIL')
+        self.assertFalse(validation.samples[0]['match'])
+
+    def test_identical_literal_entity_matches(self):
+        validation = validator.Validation()
+        conditions = [{'line': 398, 'kind': 'if', 'condition': 'value == "&amp;"'}]
+        rows = [('398 · if: value == &quot;&amp;amp;&quot;', 'entered/body or iteration')]
+        validator.add_condition_samples(validation, 'example.cpp', conditions, rows)
+        self.assertEqual(validation.status, 'PASS')
+        self.assertTrue(validation.samples[0]['match'])
+        self.assertEqual(validation.samples[0]['output'], '398 · if: value == "&amp;"')
+
     def test_sample_mismatch_makes_overall_status_fail(self):
         validation = validator.Validation()
         conditions = [{'line': 398, 'kind': 'else', 'condition': 'else'}]
