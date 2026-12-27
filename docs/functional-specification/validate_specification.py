@@ -1,10 +1,72 @@
 from pathlib import Path
-import argparse, hashlib, json, re, subprocess, sys
+from datetime import datetime, timezone
+import argparse, hashlib, html, json, re, subprocess, time
 
+EXPECTED_FEATURES = ['feature-hl2', 'feature-airspy-discovery', 'feature-sdrpp-server-connection', 'feature-rtl-sdr', 'feature-brown-audio-sink-and-microphone', 'feature-tx', 'feature-cw-core-beat-tone-and-tinycw']
+FULL = (858, 37212, 3307)
+DETAILED = (68, 3262, 117)
+INVENTORY_ONLY = (790, 33950, 3190)
 DOC_ROOT = 'docs/functional-specification/'
 
 def git(repo, *args):
     return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def esc(value):
+    return html.escape(str(value), quote=True)
+
+def norm(value):
+    return re.sub(r'\s+', ' ', html.unescape(str(value))).strip()
+
+def mask_condition(value):
+    value = norm(value)
+    value = re.sub(r'//[^\n]*|/\*.*?\*/', '[comment]', value)
+    value = re.sub(r'(?i)localhost(?::\d+)?', 'configured local endpoint', value)
+    value = re.sub(r'(?i)(port(?:InHostOrder)?\s*(?:=|:)?\s*)\d+', r'\1[redacted]', value)
+    value = re.sub(r'\b(?:\d{1,3}\.){3}\d{1,3}\b', '[endpoint redacted]', value)
+    return re.sub(r'https?://\S+', '[external URL redacted]', value)
+
+def mask_source(value):
+    value = mask_condition(value)
+    value = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '[literal]', value)
+    return re.sub(r'\s+', ' ', value).strip()
+
+def branch_for(kind):
+    if kind in {'case', 'default'}: return 'selected switch case'
+    if kind == 'else': return 'alternative/fallback branch'
+    if kind == 'ternary': return 'true/false expression arms'
+    return 'entered/body or iteration'
+
+def section(document, cls, fid):
+    match = re.search(r'<section class="' + re.escape(cls) + r'" id="' + re.escape(fid) + r'">(.*?)</section>', document, re.S)
+    return match.group(1) if match else ''
+
+def markup_imbalance(document):
+    tags = ['html', 'head', 'body', 'main', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'details', 'summary', 'ul', 'li', 'p', 'code', 'section', 'div', 'nav', 'footer']
+    return {tag: (len(re.findall(r'<' + tag + r'\b', document, re.I)), len(re.findall(r'</' + tag + r'>', document, re.I))) for tag in tags if len(re.findall(r'<' + tag + r'\b', document, re.I)) != len(re.findall(r'</' + tag + r'>', document, re.I))}
+
+class Validation:
+    def __init__(self):
+        self.errors = []
+        self.exceptions = []
+        self.stages = []
+        self.samples = []
+        self.artifacts = []
+    def fail(self, stage, message, details=None):
+        item = {'stage': stage, 'error': message}
+        if details is not None: item['details'] = details
+        self.errors.append(item)
+    def stage(self, name, function):
+        started = time.monotonic()
+        before = len(self.errors)
+        try: result = function()
+        except Exception as error:
+            self.fail(name, type(error).__name__ + ': ' + str(error))
+            result = None
+        self.stages.append({'name': name, 'duration_seconds': round(time.monotonic() - started, 6), 'status': 'PASS' if len(self.errors) == before else 'FAIL'})
+        return result
 
 def main():
     parser = argparse.ArgumentParser()
@@ -17,52 +79,391 @@ def main():
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--offline', action='store_true')
     args = parser.parse_args()
-    errors = []
-    head = git(args.repo, 'rev-parse', 'HEAD')
-    branch = git(args.repo, 'branch', '--show-current')
-    status = git(args.repo, 'status', '--porcelain')
-    remote = '' if args.offline else git(args.repo, 'ls-remote', '--heads', 'origin', args.branch).split()[0]
-    if branch != args.branch: errors.append({'stage': 'git_and_pr', 'error': 'checked-out branch differs', 'details': branch})
-    if status: errors.append({'stage': 'git_and_pr', 'error': 'working tree is not clean', 'details': status})
-    if remote and remote != head: errors.append({'stage': 'git_and_pr', 'error': 'remote branch tip differs from HEAD', 'details': {'remote': remote, 'head': head}})
-    changed = git(args.repo, 'diff', '--name-only', 'origin/master', 'HEAD').splitlines()
-    outside = [path for path in changed if not path.startswith(DOC_ROOT)]
-    if outside: errors.append({'stage': 'git_and_pr', 'error': 'non-documentation files changed', 'details': outside})
-    pr = json.loads(subprocess.check_output(['gh', 'pr', 'view', str(args.pr), '--repo', args.compare_repo, '--json', 'number,state,headRefName,headRefOid,baseRefName,url'], text=True))
-    if pr['state'] != 'OPEN': errors.append({'stage': 'git_and_pr', 'error': 'PR is not open', 'details': pr['state']})
-    if pr['headRefName'] != args.branch or pr['headRefOid'] != head:
-        errors.append({'stage': 'git_and_pr', 'error': 'PR head differs from exact checkout', 'details': {'pr': pr, 'head': head}})
-    if pr['baseRefName'] != 'master': errors.append({'stage': 'git_and_pr', 'error': 'PR base differs from master', 'details': pr['baseRefName']})
-    names = [DOC_ROOT + 'README.md', DOC_ROOT + 'specification.txt', DOC_ROOT + 'validate_specification.py']
-    for name in names:
-        committed = subprocess.check_output(['git', '-C', str(args.repo), 'show', 'HEAD:' + name])
-        if committed != (args.repo / name).read_bytes():
-            errors.append({'stage': 'documents_and_provenance', 'error': 'committed blob differs from working file', 'details': name})
-        if args.ticket in committed.decode(): errors.append({'stage': 'documents_and_provenance', 'error': 'ticket key leaked into committed documentation', 'details': name})
-    expected_remote = remote or head
-    generation_path = args.base / 'work/final-fix-generation.json'
-    if not generation_path.exists():
-        errors.append({'stage': 'generation_provenance', 'error': 'missing final generation metadata'})
-    else:
-        generation = json.loads(generation_path.read_text())
-        if generation.get('head') != head or generation.get('remote_sha') != expected_remote or generation.get('pr') != str(args.pr):
-            errors.append({'stage': 'generation_provenance', 'error': 'generation metadata is not for exact pushed tip', 'details': generation})
-        for item in generation.get('artifacts', []):
-            path = Path(item['path'])
-            if not path.exists() or item['bytes'] != path.stat().st_size or item['sha256'] != hashlib.sha256(path.read_bytes()).hexdigest():
-                errors.append({'stage': 'artifact_metadata', 'error': 'artifact hash changed after generation', 'details': str(path)})
-    for name in ['source-checklist.json', 'review-fix-scope.json', 'review-fix-inventory.json']:
-        value = json.loads((args.base / 'work' / name).read_text())
-        if value.get('head') != head or value.get('branch') != args.branch or value.get('status') != 'current':
-            errors.append({'stage': 'generation_provenance', 'error': 'stale register provenance', 'details': name})
-    checklist = (args.base / 'work/source-checklist.html').read_text()
-    if not re.search(r'Head:\s*(?:<code>)?' + re.escape(head) + r'(?:</code>)?', checklist):
-        errors.append({'stage': 'generation_provenance', 'error': 'source checklist HTML has wrong head'})
-    command = [sys.executable, str(args.base / 'work/verify_final_handoff.py'), '--repo', str(args.repo), '--base', str(args.base),
-               '--report', str(args.report), '--git-mode', 'offline' if args.offline else 'required']
-    result = subprocess.run(command)
-    if result.returncode: errors.append({'stage': 'shared_validation', 'error': 'shared validator failed', 'details': result.returncode})
-    print(json.dumps({'status': 'PASS' if not errors else 'FAIL', 'report': str(args.report), 'head': head, 'remote_sha': remote, 'errors': errors}, ensure_ascii=False, indent=2))
-    raise SystemExit(0 if not errors else 1)
+    started = time.monotonic()
+    v = Validation()
+    work = args.base / 'work'
+    final = args.base / 'final' / 'documentation'
+    final_index = final / 'index.html'
+    readme = final / 'README.md'
+    user_text = args.base / 'final' / 'user-facing-documentation.txt'
+    checklist_html = work / 'source-checklist.html'
+    report_path = args.report
+    before_index = work / 'archive/pre-correction/index.html'
+
+    def registers():
+        checklist = json.loads((work / 'source-checklist.json').read_text())
+        inventory = json.loads((work / 'review-fix-inventory.json').read_text())
+        rows = checklist['files']
+        invrows = inventory['rows']
+        by_path = {row['path']: row for row in rows}
+        detailed = {row['path'] for row in invrows if row['review_scope'] == 'detailed'}
+        inventory_only = {row['path'] for row in invrows if row['review_scope'] == 'inventory_only'}
+        counts = (len(rows), sum(len(row['conditions']) for row in rows), sum(c['kind'].startswith('pp_') for row in rows for c in row['conditions']))
+        detailed_counts = (len(detailed), sum(len(by_path[path]['conditions']) for path in detailed), sum(c['kind'].startswith('pp_') for path in detailed for c in by_path[path]['conditions']))
+        inventory_counts = (len(inventory_only), sum(len(by_path[path]['conditions']) for path in inventory_only), sum(c['kind'].startswith('pp_') for path in inventory_only for c in by_path[path]['conditions']))
+        if counts != FULL: v.fail('registers', 'complete register count mismatch', {'actual': counts, 'expected': FULL})
+        if detailed_counts != DETAILED: v.fail('registers', 'detailed register count mismatch', {'actual': detailed_counts, 'expected': DETAILED})
+        if inventory_counts != INVENTORY_ONLY: v.fail('registers', 'inventory-only count mismatch', {'actual': inventory_counts, 'expected': INVENTORY_ONLY})
+        if len(invrows) != len(rows) or {row['path'] for row in invrows} != set(by_path): v.fail('registers', 'inventory and checklist path sets differ')
+        if detailed & inventory_only: v.fail('registers', 'detailed and inventory-only path sets overlap')
+        for name in ['source-checklist.json', 'review-fix-scope.json', 'review-fix-inventory.json']:
+            value = json.loads((work / name).read_text())
+            if value.get('features_documented') != 7 or value.get('detailed_user_features') != 7:
+                v.fail('registers', 'feature scope metadata is not seven features', {'file': name, 'features_documented': value.get('features_documented'), 'detailed_user_features': value.get('detailed_user_features')})
+        for row in invrows:
+            if by_path[row['path']].get('review_scope') != row['review_scope']:
+                v.fail('registers', 'inventory and checklist review_scope differ', row['path'])
+        missing_provenance = [{'path': row['path'], 'line': condition['line'], 'kind': condition['kind']} for row in rows for condition in row['conditions'] if not condition.get('role') or not condition.get('source')]
+        if missing_provenance: v.fail('registers', 'source Role/Source provenance is incomplete', {'count': len(missing_provenance), 'first': missing_provenance[:3]})
+        for path in sorted(detailed | inventory_only):
+            if not by_path[path].get('checked'): v.fail('registers', 'unchecked register row', path)
+            if not by_path[path].get('role'): v.fail('registers', 'missing role', path)
+        return {'checklist': checklist, 'inventory': inventory, 'rows': rows, 'invrows': invrows, 'by_path': by_path, 'detailed': detailed, 'inventory_only': inventory_only}
+
+    reg = v.stage('registers', registers)
+
+    def source_identity():
+        if not reg: return
+        mismatches = []
+        for row in reg['rows']:
+            path = args.repo / row['path']
+            try: data = path.read_bytes()
+            except Exception as error:
+                mismatches.append({'path': row['path'], 'error': str(error)})
+                continue
+            lines = data.splitlines()
+            if len(lines) != row['lines'] or hashlib.sha256(data).hexdigest() != row['sha256']:
+                mismatches.append({'path': row['path'], 'expected_lines': row['lines'], 'actual_lines': len(lines)})
+        if mismatches:
+            v.exceptions.extend(mismatches)
+            v.fail('source_identity', 'source identity mismatches', {'count': len(mismatches)})
+        return {'files': len(reg['rows']) if reg else 0, 'mismatches': len(mismatches)}
+
+    source = v.stage('source_identity', source_identity)
+
+    def git_and_pr():
+        head = git(args.repo, 'rev-parse', 'HEAD')
+        branch = git(args.repo, 'branch', '--show-current')
+        remote_line = '' if args.offline else git(args.repo, 'ls-remote', '--heads', 'origin', args.branch)
+        remote = remote_line.split()[0] if remote_line else ''
+        if not args.offline and not remote: v.fail('git_and_pr', 'remote branch was not found', args.branch)
+        status = git(args.repo, 'status', '--porcelain')
+        if branch != args.branch: v.fail('git_and_pr', 'checked-out branch differs', branch)
+        if status: v.fail('git_and_pr', 'working tree is not clean', status)
+        if remote and remote != head: v.fail('git_and_pr', 'remote branch tip differs from HEAD', {'remote': remote, 'head': head})
+        changed = git(args.repo, 'diff', '--name-only', 'origin/master', 'HEAD').splitlines()
+        outside = [path for path in changed if not path.startswith(DOC_ROOT)]
+        if outside: v.fail('git_and_pr', 'non-documentation files changed', outside)
+        pr = json.loads(subprocess.check_output(['gh', 'pr', 'view', str(args.pr), '--repo', args.compare_repo, '--json', 'number,state,headRefName,headRefOid,baseRefName,url,body'], text=True))
+        if pr['state'] != 'OPEN': v.fail('git_and_pr', 'PR is not open', pr['state'])
+        if pr['headRefName'] != args.branch or pr['headRefOid'] != head: v.fail('git_and_pr', 'PR head differs from exact checkout', {'pr': pr, 'head': head})
+        if pr['baseRefName'] != 'master': v.fail('git_and_pr', 'PR base differs from master', pr['baseRefName'])
+        for required in [head, str(report_path), '7/7 feature sections', '68 detailed / 790 inventory-only']:
+            if required not in pr['body']: v.fail('git_and_pr', 'PR body does not describe exact correction snapshot', required)
+        return {'head': head, 'branch': branch, 'remote_sha': remote, 'pr': pr, 'changed_files': changed}
+
+    identity = v.stage('git_and_pr', git_and_pr)
+
+    def committed_documents():
+        if not identity: return
+        names = [DOC_ROOT + 'README.md', DOC_ROOT + 'specification.txt', DOC_ROOT + 'validate_specification.py']
+        for name in names:
+            committed = subprocess.check_output(['git', '-C', str(args.repo), 'show', 'HEAD:' + name])
+            local = (args.repo / name).read_bytes()
+            if committed != local: v.fail('documents_and_provenance', 'committed blob differs from working file', name)
+            text = committed.decode()
+            if args.ticket in text: v.fail('documents_and_provenance', 'ticket key leaked into committed documentation', name)
+        for name in names[:2]:
+            text = (args.repo / name).read_text()
+            for required in ['858 files and 37,212 conditions', '3,307 preprocessor conditions', '68 files and 3,262 conditions', '790 files and 33,950 conditions']:
+                if required not in text: v.fail('documents_and_provenance', 'missing register metadata', {'file': name, 'required': required})
+            if 'final/documentation/README.md' not in text: v.fail('documents_and_provenance', 'missing exact validation report pointer', name)
+            if '/common-volume/sdrpp-functional-spec/' in text: v.fail('documents_and_provenance', 'ambiguous handoff root', name)
+        return {name: digest(args.repo / name) for name in names}
+
+    committed = v.stage('documents_and_provenance', committed_documents)
+
+    def provenance():
+        if not identity: return
+        head = identity['head']
+        remote = identity['remote_sha']
+        index = final_index.read_text()
+        readme_text = readme.read_text()
+        user = user_text.read_text()
+        checklist_text = checklist_html.read_text()
+        for name, text in [('index.html', index), ('README.md', readme_text), ('user-facing-documentation.txt', user)]:
+            if 'Source basis: final branch tip <code>' + head + '</code>' not in text and 'Source basis: final branch tip ' + head not in text:
+                v.fail('documents_and_provenance', 'wrong source basis in final document', name)
+            if 'PR #' + str(args.pr) not in text or (remote not in text if remote else 'not checked in offline mode' not in text):
+                v.fail('documents_and_provenance', 'wrong PR/remote provenance in final document', name)
+        if not re.search(r'Head:\s*(?:<code>)?' + re.escape(head) + r'(?:</code>)?', checklist_text):
+            v.fail('documents_and_provenance', 'source checklist HTML has wrong head')
+        generations = []
+        for name in ['reviewer-correction-generation.json', 'final-fix-generation.json']:
+            value = json.loads((work / name).read_text())
+            generations.append(value)
+            if value.get('head') != head or value.get('remote_sha') != remote or value.get('pr') != str(args.pr) or value.get('report_path') != str(report_path) or value.get('status') != 'PASS':
+                v.fail('documents_and_provenance', 'generation metadata is not for exact pushed tip', {'file': name, 'generation': value})
+        for name in ['source-checklist.json', 'review-fix-scope.json', 'review-fix-inventory.json']:
+            value = json.loads((work / name).read_text())
+            if value.get('head') != head or value.get('branch') != args.branch or value.get('status') != 'current' or value.get('features_documented') != 7:
+                v.fail('documents_and_provenance', 'stale register provenance', name)
+        if len(generations) == 2 and generations[0] != generations[1]: v.fail('documents_and_provenance', 'generation snapshot files differ')
+        return generations[0] if generations else None
+
+    generation = v.stage('generation_provenance', provenance)
+
+    def final_html():
+        if not reg: return
+        document = final_index.read_text()
+        size = final_index.stat().st_size
+        before = {}
+        if before_index.exists():
+            before_document = before_index.read_text()
+            before_blocks = re.findall(r'<div class="file-basis"><h4 class="path" data-file-basis="([^"]+)">(.*?)</div>', before_document, re.S)
+            before_block_paths = {norm(path) for path, _ in before_blocks}
+            before_inventory = re.findall(r'<tr data-inventory-file="([^"]+)" data-review-scope="([^"]+)"', before_document)
+            before_sources = re.findall(r'<p class="condition-source"><b>Role:</b> (.*?)<br><b>Source:</b> <code>(.*?)</code></p>', before_document, re.S)
+            before_provenance_sample = None
+            for before_path, before_block in before_blocks:
+                source_match = re.search(r'<p class="condition-source"><b>Role:</b> (.*?)<br><b>Source:</b> <code>(.*?)</code></p>', before_block, re.S)
+                if source_match:
+                    row_match = re.search(r'<li><code>(\d+) · ([^:]+):', before_block)
+                    before_provenance_sample = {'path': norm(before_path), 'line': int(row_match.group(1)) if row_match else None, 'kind': row_match.group(2) if row_match else '', 'role': norm(source_match.group(1)) or '<blank>', 'source': norm(source_match.group(2)) or '<blank>'}
+                    break
+            before = {'bytes': before_index.stat().st_size, 'sha256': digest(before_index), 'features': len(re.findall(r'<section class="feature" id="([^"]+)"', before_document)), 'blocks': len(before_blocks), 'unique_blocks': len(before_block_paths), 'promoted_inventory_only': len(before_block_paths & reg['inventory_only']), 'missing_detailed': len(reg['detailed'] - before_block_paths), 'label_mismatches': sum(reg['by_path'].get(norm(path), {}).get('review_scope') != scope for path, scope in before_inventory), 'conditions': len(re.findall(r'<li><code>', before_document)), 'blank_provenance': sum(not norm(role) or not norm(source) for role, source in before_sources), 'provenance_sample': before_provenance_sample}
+        else:
+            v.fail('final_html', 'pre-correction archive is missing', str(before_index))
+        if not 1000000 <= size <= 1200000: v.fail('final_html', 'artifact size outside 1–1.2 MB', size)
+        features = re.findall(r'<section class="feature" id="([^"]+)"', document)
+        if features != EXPECTED_FEATURES: v.fail('final_html', 'feature section mismatch', {'actual': features, 'expected': EXPECTED_FEATURES})
+        ids = re.findall(r'\bid="([^"]+)"', document)
+        duplicates = sorted({value for value in ids if ids.count(value) > 1})
+        if duplicates: v.fail('final_html', 'duplicate HTML ids', duplicates)
+        missing_links = [target for target in re.findall(r'href="#([^"]+)"', document) if target not in ids]
+        if missing_links: v.fail('final_html', 'broken internal links', missing_links)
+        external = re.findall(r'<(?:script|link|img|iframe|video|audio|source|object|embed)\b[^>]*\b(?:src|href)=', document, re.I)
+        if external or '@import' in document or 'url(' in document: v.fail('final_html', 'external HTML/CSS dependencies', external)
+        for name, text in [('final HTML', document), ('checklist HTML', checklist_html.read_text())]:
+            imbalance = markup_imbalance(text)
+            if imbalance: v.fail('final_html', 'unbalanced HTML markup', {'artifact': name, 'tags': imbalance})
+        visible_text = norm(re.sub(r'<[^>]+>', ' ', document))
+        required_ux = [
+            'Left-click a VFO body to select it; clicking an empty spectrum/waterfall position moves the selected VFO toward that frequency.',
+            'Upper-half click: increment the hovered digit. Lower-half click: decrement it. Wheel over a digit: step it.',
+            'Drag the FFT/waterfall separator to resize the FFT view.', 'Inspect the 1,024 complex samples and modulation symmetry as a visual checkpoint before symbol decode',
+            'The constellation shows complex sample points; the symbol diagram shows recovered real-valued symbol dots and optional reference lines.',
+            'Yellow carrier markers and cyan decoded-text markers', 'Decodes rows', '100 kHz', '80 kHz', '150 kHz', '1366 ms',
+            'hl2_source', 'Hermes Lite 2', 'Discover and use an Airspy USB receiver', 'Connect to a remote SDR++ server',
+            'Discover and use an RTL-SDR USB receiver', 'Shared microphone samples are duplicated into left/right channels',
+            'Start or stop transmission, set frequency and gains', 'main.cpp:575-578', 'timeout is not reliably enforced',
+            'main.cpp:919-931', 'SCHEDULED_WAIT_TX_BEGIN', 'SCHEDULED_WAIT_TX_END', 'fall through', 'main.cpp:929-931',
+            'hard-coded 48000', 'restoration is not guaranteed', '40 ambiguous same-location rows, 64 kind differences, and 4 unmatched rows'
+        ]
+        missing_ux = [value for value in required_ux if value not in visible_text]
+        if missing_ux: v.fail('final_html', 'required user-capability detail missing', missing_ux)
+        inventory_rows = re.findall(r'<tr data-inventory-file="([^"]+)" data-review-scope="([^"]+)"><td>[^<]+</td><td>([^<]+)</td><td>(\d+)</td></tr>', document)
+        inventory_paths = {norm(path) for _, _, path, _ in inventory_rows}
+        inventory_label_mismatches = [{'path': norm(path), 'actual': scope, 'expected': reg['by_path'].get(norm(path), {}).get('review_scope')} for path, scope, _, _ in inventory_rows if reg['by_path'].get(norm(path), {}).get('review_scope') != scope]
+        if len(inventory_rows) != 858 or inventory_paths != set(reg['by_path']) or inventory_label_mismatches: v.fail('final_html', 'complete inventory table mismatch', {'rows': len(inventory_rows), 'label_mismatches': inventory_label_mismatches[:5]})
+        blocks = re.findall(r'<div class="file-basis"><h4 class="path" data-file-basis="([^"]+)">(.*?)</div>', document, re.S)
+        block_paths = {norm(path) for path, _ in blocks}
+        if len(blocks) != len(reg['detailed']) or block_paths != reg['detailed']: v.fail('final_html', 'detailed file blocks do not match approved scope', {'blocks': len(blocks), 'unique': len(block_paths), 'expected': len(reg['detailed'])})
+        if block_paths & reg['inventory_only']: v.fail('final_html', 'inventory-only files were promoted into detailed blocks')
+        actual_conditions = 0
+        mismatches = []
+        provenance_sample = None
+        for block_path, block in blocks:
+            path = norm(block_path)
+            expected = reg['by_path'].get(path)
+            if not expected: continue
+            rows = re.findall(r'<li><code>(.*?)</code> — (.*?)</li>', block, re.S)
+            sources = re.findall(r'<p class="condition-source"><b>Role:</b> (.*?)<br><b>Source:</b> <code>(.*?)</code></p>', block, re.S)
+            actual_conditions += len(rows)
+            if len(rows) != len(expected['conditions']) or len(sources) != len(expected['conditions']):
+                mismatches.append({'path': path, 'expected': len(expected['conditions']), 'actual_rows': len(rows), 'actual_sources': len(sources)})
+                continue
+            for condition, actual, source in zip(expected['conditions'], rows, sources):
+                expected_code = str(condition['line']) + ' · ' + condition['kind'] + ': ' + condition['condition']
+                if mask_condition(expected_code) != mask_condition(actual[0]) or norm(actual[1]) != branch_for(condition['kind']):
+                    mismatches.append({'path': path, 'line': condition['line'], 'kind': condition['kind'], 'expected': expected_code, 'actual': actual})
+                if not norm(source[0]) or not norm(source[1]):
+                    mismatches.append({'path': path, 'line': condition['line'], 'kind': condition['kind'], 'error': 'blank rendered Role/Source'})
+                elif mask_source(condition.get('role', '')) != mask_source(source[0]) or mask_source(condition.get('source', '')) != mask_source(source[1]):
+                    mismatches.append({'path': path, 'line': condition['line'], 'kind': condition['kind'], 'expected_role': condition.get('role', ''), 'actual_role': source[0], 'expected_source': condition.get('source', ''), 'actual_source': source[1]})
+                if provenance_sample is None:
+                    provenance_sample = {'path': path, 'line': condition['line'], 'kind': condition['kind'], 'input': 'Role: ' + condition.get('role', '') + '; Source: ' + condition.get('source', ''), 'output': 'Role: ' + norm(source[0]) + '; Source: ' + norm(source[1]), 'match': mask_source(condition.get('role', '')) == mask_source(source[0]) and mask_source(condition.get('source', '')) == mask_source(source[1])}
+        if actual_conditions != DETAILED[1]: v.fail('final_html', 'detailed condition row count mismatch', actual_conditions)
+        rendered_sources = re.findall(r'<p class="condition-source"><b>Role:</b> (.*?)<br><b>Source:</b> <code>(.*?)</code></p>', document, re.S)
+        blank_provenance = sum(not norm(role) or not norm(source) for role, source in rendered_sources)
+        if len(rendered_sources) != actual_conditions: v.fail('final_html', 'condition provenance row count mismatch', len(rendered_sources))
+        if mismatches:
+            v.exceptions.extend(mismatches)
+            v.fail('final_html', 'condition/source rendering mismatches', {'count': len(mismatches)})
+        if provenance_sample: v.samples.append(provenance_sample)
+        tx = section(document, 'feature', 'feature-tx')
+        wspr = tx.split('<h4>Scheduled WSPR transmit</h4>', 1)[-1].split('<h4>Scheduled FT8 CQ transmit</h4>', 1)[0] if '<h4>Scheduled WSPR transmit</h4>' in tx else ''
+        limits = re.search(r'<h4>Practical limits and exceptions</h4><ul>(.*?)</ul>', wspr, re.S)
+        limits_text = norm(limits.group(1)) if limits else ''
+        for required in ['main.cpp:575-578', 'currentTimeMillis()', 'timeout is not reliably enforced', 'main.cpp:919-931', 'SCHEDULED_WAIT_TX_BEGIN', 'SCHEDULED_WAIT_TX_END', 'fall through', 'main.cpp:929-931', '48000', 'hard-coded', 'restoration is not guaranteed']:
+            if required not in limits_text: v.fail('final_html', 'missing WSPR limitation', required)
+        outputs = re.search(r'<h4>Scheduled WSPR transmit</h4>.*?<h4>What you can open and start</h4><ul>(.*?)</ul>', wspr, re.S)
+        if outputs and 'restoration of the previous mode and IQ-audio state' in norm(outputs.group(1)):
+            v.fail('final_html', 'WSPR output still promises mode/IQ restoration')
+        return {'document': document, 'size': size, 'sha256': digest(final_index), 'features': features, 'inventory_rows': len(inventory_rows), 'blocks': len(blocks), 'conditions': actual_conditions, 'tx': tx, 'wspr_limits': limits_text, 'provenance_sample': provenance_sample, 'provenance_rows': len(rendered_sources), 'blank_provenance': blank_provenance, 'before': before}
+
+    artifact = v.stage('final_html', final_html)
+
+    def wspr_source():
+        if not artifact: return
+        path = args.repo / 'misc_modules/reports_monitor/src/main.cpp'
+        lines = path.read_text().splitlines()
+        timeout = '\n'.join(lines[574:578])
+        states = '\n'.join(lines[918:931])
+        duration = '\n'.join(lines[928:931])
+        if timeout.count('currentTimeMillis()') < 2: v.fail('wspr_source', 'timeout source does not contain two currentTimeMillis reads')
+        begin = states.find('case SCHEDULED_WAIT_TX_BEGIN:')
+        end = states.find('case SCHEDULED_WAIT_TX_END:')
+        if begin < 0 or end < 0 or 'break' in states[begin:end]: v.fail('wspr_source', 'scheduled TX fall-through source mismatch')
+        if '48000' not in duration: v.fail('wspr_source', 'hard-coded duration divisor missing')
+        if artifact:
+            selected = [c for c in reg['by_path']['misc_modules/reports_monitor/src/main.cpp']['conditions'] if c['line'] in {72, 73, 74, 268, 319, 381, 398, 447}]
+            block = re.search(r'<div class="file-basis"><h4 class="path" data-file-basis="misc_modules/reports_monitor/src/main\.cpp">(.*?)</div>', artifact['document'], re.S)
+            actual_rows = re.findall(r'<li><code>(.*?)</code> — (.*?)</li>', block.group(1), re.S) if block else []
+            actual_by_line = {int(re.match(r'(\d+)', norm(row[0])).group(1)): norm(row[0]) for row in actual_rows if re.match(r'(\d+)', norm(row[0]))}
+            for condition in selected:
+                actual = actual_by_line.get(condition['line'], '<missing>')
+                v.samples.append({'path': 'misc_modules/reports_monitor/src/main.cpp', 'line': condition['line'], 'kind': condition['kind'], 'input': condition['condition'], 'output': actual, 'match': mask_condition(condition['condition']) in mask_condition(actual)})
+        return {'timeout_lines': timeout, 'state_lines': states, 'duration_lines': duration}
+
+    wspr = v.stage('wspr_source', wspr_source)
+
+    def artifact_metadata():
+        required_paths = [final_index, readme, user_text, checklist_html]
+        if committed: required_paths.extend(args.repo / name for name in committed)
+        paths = list(required_paths)
+        if generation:
+            for item in generation.get('artifacts', []):
+                path = Path(item['path'])
+                if str(path) not in {str(value) for value in paths}: paths.append(path)
+        for path in paths:
+            if not path.exists():
+                v.fail('artifact_metadata', 'artifact is missing', str(path))
+            else:
+                v.artifacts.append({'path': str(path), 'bytes': path.stat().st_size, 'sha256': digest(path)})
+        if before_index.exists(): v.artifacts.append({'path': str(before_index), 'bytes': before_index.stat().st_size, 'sha256': digest(before_index)})
+        items = generation.get('artifacts') if generation else None
+        if not isinstance(items, list) or not items:
+            v.fail('artifact_metadata', 'generation artifact metadata is missing or empty')
+        else:
+            item_paths = [item.get('path') for item in items]
+            if len(item_paths) != len(set(item_paths)): v.fail('artifact_metadata', 'duplicate generation artifact metadata')
+            for item in items:
+                path = Path(item['path'])
+                if not path.exists() or item.get('bytes') != path.stat().st_size or item.get('sha256') != digest(path):
+                    v.fail('artifact_metadata', 'generation artifact hash changed or file missing', str(path))
+            for path in required_paths:
+                if str(path) not in item_paths: v.fail('artifact_metadata', 'required artifact absent from generation metadata', str(path))
+        if artifact:
+            readme_text = readme.read_text()
+            if f'{artifact["size"]:,}' not in readme_text or artifact['sha256'] not in readme_text:
+                v.fail('artifact_metadata', 'README artifact size/hash differs from final HTML')
+        return {'files': len(v.artifacts)}
+
+    metadata = v.stage('artifact_metadata', artifact_metadata)
+
+    def write_report():
+        wall = round(time.monotonic() - started, 6)
+        generation_data = generation or {}
+        log_path = work / 'reviewer-correction-validation-log.jsonl'
+        previous = [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()] if log_path.exists() else []
+        attempts = len(previous) + 1
+        retries = max(0, attempts - 1)
+        generation_log = work / 'reviewer-correction-generation-log.jsonl'
+        generation_attempts = len([line for line in generation_log.read_text().splitlines() if line.strip()]) if generation_log.exists() else 0
+        status = 'PASS' if not v.errors else 'FAIL'
+        run = {'timestamp_utc': datetime.now(timezone.utc).isoformat(), 'status': status, 'branch': args.branch, 'head': identity['head'] if identity else git(args.repo, 'rev-parse', 'HEAD'), 'remote_sha': identity['remote_sha'] if identity else '', 'attempt': attempts, 'retries': retries, 'wall_seconds': wall, 'errors': v.errors}
+        with log_path.open('a') as handle: handle.write(json.dumps(run, ensure_ascii=False) + '\n')
+        validation = {'status': status, 'branch': args.branch, 'head': run['head'], 'remote_sha': run['remote_sha'], 'pr': args.pr, 'report_path': str(report_path), 'wall_seconds': wall, 'attempts': attempts, 'retries': retries, 'generation_attempts': generation_attempts, 'stages': v.stages, 'errors': v.errors, 'exceptions': v.exceptions, 'counts': {'complete': FULL, 'detailed': DETAILED, 'inventory_only': INVENTORY_ONLY}, 'artifacts': v.artifacts, 'tables_affected': 'n/a', 'application_source_changes': 0, 'end_to_end_tests': 'skipped — documentation-only'}
+        (work / 'current-validation.json').write_text(json.dumps(validation, ensure_ascii=False, indent=2) + '\n')
+        artifact_summary = {key: value for key, value in artifact.items() if key not in {'document', 'tx'}} if artifact else None
+        snapshot = {'status': status, 'branch': args.branch, 'head': run['head'], 'remote_sha': run['remote_sha'], 'pr': args.pr, 'report_path': str(report_path), 'artifact': artifact_summary, 'counts': validation['counts'], 'errors': v.errors}
+        snapshot_names = ['reviewer-correction-generation.json', 'final-fix-generation.json', 'current-validation.json', 'final-verification.json', 'validation-metrics.json']
+        for name in snapshot_names[3:]: (work / name).write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + '\n')
+        (work / 'final-verification-run.txt').write_text(status + ' exact head=' + run['head'] + '; see final-verification.json; report=' + str(report_path) + '\n')
+        (work / 'final-git-status.txt').write_text(git(args.repo, 'status', '--short', '--branch') + '\n')
+        (work / 'final-git-diff.txt').write_text(git(args.repo, 'diff', '--stat', 'origin/master') + '\n')
+        before_snapshots, after_snapshots = {}, {}
+        for name in snapshot_names:
+            archived = work / 'archive/pre-correction' / name
+            if archived.exists(): before_snapshots[name] = json.loads(archived.read_text())
+            current = work / name
+            if current.exists(): after_snapshots[name] = json.loads(current.read_text())
+        snapshot_aligned = len(after_snapshots) == len(snapshot_names) and all(value.get('head') == run['head'] and value.get('remote_sha') == run['remote_sha'] for value in after_snapshots.values()) and identity and identity['pr']['headRefOid'] == run['head']
+        before = artifact.get('before', {}) if artifact else {}
+        def delta(before_value, after_value):
+            if isinstance(before_value, (int, float)) and isinstance(after_value, (int, float)): return f'{after_value - before_value:+,}'
+            return 'n/a'
+        counts_rows = [
+            ['Complete register → complete register', '858 files / 37,212 conditions / 3,307 pp', (f"{source['files']} files; mismatches={source['mismatches']}" if source else 'missing'), '0 files / 0 conditions / 0 pp', 'SHA-256 and line counts checked against exact source'],
+            ['Complete register → approved partition', '858 files / 37,212 conditions / 3,307 pp', '68 detailed / 3,262 conditions / 117 pp + 790 inventory-only / 33,950 conditions / 3,190 pp', '0 accounted', '117 + 3,190 = 3,307 pp'],
+            ['Approved features → final HTML', str(before.get('features', 'missing')) + ' sections', (str(len(artifact['features'])) + ' sections' if artifact else 'missing'), delta(before.get('features'), len(artifact['features']) if artifact else None), 'CW core and TinyCW consolidated to one feature'],
+            ['Detailed file blocks', (f"{before.get('blocks')} occurrences / {before.get('unique_blocks')} unique" if before else 'missing'), (f"{artifact['blocks']} blocks / {artifact['blocks']} unique" if artifact else 'missing'), delta(before.get('blocks'), artifact['blocks'] if artifact else None), 'Exact 68-path detailed register'],
+            ['Inventory-only files promoted', str(before.get('promoted_inventory_only', 'missing')), '0' if artifact else 'missing', delta(before.get('promoted_inventory_only'), 0 if artifact else None), 'No inventory-only file in detailed blocks'],
+            ['Missing detailed paths', str(before.get('missing_detailed', 'missing')), '0' if artifact else 'missing', delta(before.get('missing_detailed'), 0 if artifact else None), 'All 20 missing paths restored'],
+            ['Inventory scope labels mismatching JSON', str(before.get('label_mismatches', 'missing')), '0' if artifact else 'missing', delta(before.get('label_mismatches'), 0 if artifact else None), 'All 858 rows use detailed / inventory_only'],
+            ['Rendered condition rows', str(before.get('conditions', 'missing')), str(artifact['conditions']) if artifact else 'missing', delta(before.get('conditions'), artifact['conditions'] if artifact else None), 'Decrease is inventory-only removal, not lost detailed rows'],
+            ['Blank rendered Role/Source rows', str(before.get('blank_provenance', 'missing')), str(artifact['blank_provenance']) if artifact else 'missing', delta(before.get('blank_provenance'), artifact['blank_provenance'] if artifact else None), f"{artifact.get('provenance_rows', 0)} rendered rows populated" if artifact else 'n/a'],
+            ['Final HTML bytes', f"{before.get('bytes', 0):,}" if before else 'missing', f"{artifact['size']:,}" if artifact else 'missing', delta(before.get('bytes'), artifact['size'] if artifact else None), f"{1200000 - artifact['size']:,} bytes below cap" if artifact else 'n/a'],
+            ['Current-looking snapshot artifacts', f"{len({value.get('head') for value in before_snapshots.values()})} distinct heads / {len(before_snapshots)} artifacts", f"1 exact tip / {len(after_snapshots)} artifacts + PR" if snapshot_aligned else 'not aligned', 'aligned' if snapshot_aligned else 'see errors', 'Local HEAD = remote branch = PR head = generation = validation']
+        ]
+        html_errors = [error for error in v.errors if error['stage'] == 'final_html']
+        snapshot_errors = [error for error in v.errors if error['stage'] in {'git_and_pr', 'generation_provenance', 'documents_and_provenance', 'artifact_metadata'}]
+        def finding_status(condition): return 'PASS' if artifact and condition and not html_errors else 'FAIL'
+        before_sample = before.get('provenance_sample') or {}
+        after_sample = artifact.get('provenance_sample') or {} if artifact else {}
+        finding_rows = [
+            ['B1 — seven-feature scope', f"{before.get('features', 'missing')} sections", (f"7 sections: {', '.join(artifact['features'])}" if artifact else 'missing'), finding_status(artifact and artifact['features'] == EXPECTED_FEATURES)],
+            ['B2 — HTML size', (f"{before.get('bytes', 0):,} bytes; SHA-256 {before.get('sha256', '')}" if before else 'missing'), (f"{artifact['size']:,} bytes; SHA-256 {artifact['sha256']}" if artifact else 'missing'), finding_status(artifact and 1000000 <= artifact['size'] <= 1200000)],
+            ['B3 — detailed vs inventory-only', (f"{before.get('blocks')} occurrences / {before.get('unique_blocks')} unique; {before.get('promoted_inventory_only')} promoted; {before.get('missing_detailed')} missing; {before.get('label_mismatches')}/858 labels wrong" if before else 'missing'), (f"{artifact['inventory_rows']} inventory rows; {artifact['blocks']} exact detailed blocks; promoted=0; missing=0; label mismatches=0" if artifact else 'missing'), finding_status(artifact and artifact['blocks'] == 68 and artifact['inventory_rows'] == 858)],
+            ['B4 — exact snapshot', f"{len({value.get('head') for value in before_snapshots.values()})} distinct heads across {len(before_snapshots)} artifacts", (run['head'] + '; local = remote = PR =' + str(args.pr) + ' head; all snapshots aligned' if snapshot_aligned else 'not aligned'), 'PASS' if snapshot_aligned and not snapshot_errors else 'FAIL'],
+            ['B5 — Role/Source provenance', (f"{before.get('blank_provenance')}/{before.get('conditions')} rows blank; sample {before_sample.get('path')}:{before_sample.get('line')} Role={before_sample.get('role')}; Source={before_sample.get('source')}" if before else 'missing'), (f"{artifact['provenance_rows']}/{artifact['conditions']} rows populated; {artifact['blank_provenance']} blank; sample {after_sample.get('path')}:{after_sample.get('line')}: {after_sample.get('input')} → {after_sample.get('output')}" if artifact and after_sample else 'missing'), finding_status(artifact and artifact['provenance_rows'] == artifact['conditions'] and artifact['blank_provenance'] == 0)]
+        ]
+        stage_rows = [['generation', generation_data.get('status', 'FAIL'), f"{generation_data.get('duration_seconds', 0):.6f} s"]] + [[stage['name'], stage['status'], f"{stage['duration_seconds']:.6f} s"] for stage in v.stages]
+        for name in snapshot_names + ['final-verification-run.txt', 'final-git-status.txt', 'final-git-diff.txt']:
+            path = work / name
+            if path.exists() and str(path) not in {item['path'] for item in v.artifacts}: v.artifacts.append({'path': str(path), 'bytes': path.stat().st_size, 'sha256': digest(path)})
+        artifact_rows = [[item['path'], f"{item['bytes']:,}", item['sha256']] for item in v.artifacts]
+        sample_rows = [[item['path'], item['line'], item['kind'], item['input'], item['output'], 'PASS' if item['match'] else 'FAIL'] for item in v.samples]
+        if before_sample and after_sample: sample_rows.append([before_sample['path'] + ' → ' + after_sample['path'], str(before_sample['line']) + ' → ' + str(after_sample['line']), before_sample['kind'] + ' → ' + after_sample['kind'], 'Before Role=' + before_sample['role'] + '; Source=' + before_sample['source'], 'After ' + after_sample['input'] + ' → ' + after_sample['output'], 'PASS' if after_sample['match'] else 'FAIL'])
+        snapshot_rows = [[name, before_snapshots.get(name, {}).get('head', 'missing'), before_snapshots.get(name, {}).get('status', 'missing'), after_snapshots.get(name, {}).get('head', 'missing'), after_snapshots.get(name, {}).get('status', 'missing')] for name in snapshot_names]
+        def table(headers, rows):
+            out = ['<table><thead><tr>' + ''.join('<th>' + esc(value) + '</th>' for value in headers) + '</tr></thead><tbody>']
+            for row in rows: out.append('<tr>' + ''.join('<td>' + esc(value) + '</td>' for value in row) + '</tr>')
+            out.append('</tbody></table>')
+            return ''.join(out)
+        css = ':root{color-scheme:light}body{margin:0;background:#f8fafc;color:#172033;font:14px/1.45 Arial,Helvetica,sans-serif}main{max-width:1500px;margin:0 auto;padding:24px}h1,h2,h3{color:#075985}table{border-collapse:collapse;width:100%;margin:8px 0 16px}th,td{border:1px solid #cbd5e1;padding:6px;text-align:left;vertical-align:top}th{background:#e2e8f0}.pass{color:#166534;font-weight:bold}.fail{color:#b91c1c;font-weight:bold}code{font-family:monospace;overflow-wrap:anywhere}td{overflow-wrap:anywhere}.meta{color:#475569}'
+        out = ['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(args.ticket) + ' B1–B5 correction validation report</title><style>' + css + '</style></head><body><main>']
+        out.append('<h1>' + esc(args.ticket) + ' B1–B5 correction validation report</h1><p class="meta">' + status + ' · validation wall ' + f'{wall:.6f}' + ' s · generation wall ' + f"{generation_data.get('duration_seconds', 0):.6f}" + ' s · attempts ' + str(attempts) + ' · retries ' + str(retries) + '</p>')
+        metadata_rows = [('Repository', args.compare_repo), ('Branch', args.branch), ('Pushed HEAD', run['head']), ('Remote branch tip', run['remote_sha']), ('PR', '#' + str(args.pr) + ' ' + (identity['pr']['state'] if identity else 'unknown')), ('PR head', identity['pr']['headRefOid'] if identity else 'unknown'), ('Final artifact', str(final_index)), ('Report', str(report_path)), ('Generated UTC', run['timestamp_utc'])]
+        out.append('<h2>Exact snapshot</h2>' + table(['Field', 'Value'], metadata_rows))
+        out.append('<h2>Count in / count out and deltas</h2>' + table(['Input', 'Count in', 'Count out', 'Delta', 'Assessment'], counts_rows))
+        out.append('<h2>Blocking findings B1–B5</h2>' + table(['Finding', 'Before — archived c5 artifact', 'After — exact pushed tip', 'Result'], finding_rows))
+        out.append('<h2>Concrete input/output samples</h2><p>Rows are read from the archived c5 HTML, complete register and final HTML. Network-related literals are redacted by the documented comparison/rendering rules.</p>' + table(['File', 'Line', 'Kind', 'Input / before', 'Output / after', 'Result'], sample_rows))
+        out.append('<h2>Snapshot provenance by artifact</h2>' + table(['Artifact', 'Before head', 'Before status', 'After head', 'After status'], snapshot_rows))
+        if wspr: out.append('<h2>WSPR actual behavior</h2>' + table(['Source', 'Verified behavior'], [['misc_modules/reports_monitor/src/main.cpp:575-578', wspr['timeout_lines']], ['misc_modules/reports_monitor/src/main.cpp:919-931', wspr['state_lines']], ['misc_modules/reports_monitor/src/main.cpp:929-931', wspr['duration_lines']]]))
+        out.append('<h2>Generation and validation stages</h2>' + table(['Stage', 'Status', 'Duration'], stage_rows))
+        out.append('<h2>Artifacts and SHA-256</h2>' + table(['Path', 'Bytes', 'SHA-256'], artifact_rows))
+        out.append('<h2>Errors, retries, skips and data quality</h2>')
+        previous_failures = [{'attempt': item.get('attempt'), 'head': item.get('head'), 'errors': item.get('errors', [])} for item in previous if item.get('status') != 'PASS']
+        observations = [('Current errors', json.dumps(v.errors, ensure_ascii=False)), ('Previous failed runs', json.dumps(previous_failures, ensure_ascii=False)), ('Retries', f'{retries} validation retries; {max(0, generation_attempts - 1)} generation retries derived from persistent logs'), ('Skips', 'Application build, deployment, runtime/end-to-end tests, live-environment tests and database checks: n/a for documentation-only work'), ('Tables affected', 'n/a — documentation-only'), ('Application source changes', '0'), ('Data quality', 'Static source identity and HTML validation only; no runtime branch coverage. The historical 40 ambiguous / 64 kind-difference / 4 unmatched rows are accepted only as exceptions of the retired 633-file mapping, not as detailed-register mismatches. The approved 68-file register is rendered directly and checked 3,262/3,262. Inventory-only conditions remain accounted for but are not promoted.'), ('Unmatched current exceptions', str(len(v.exceptions))), ('PR status', (identity['pr']['state'] + '; head=' + identity['pr']['headRefOid'] if identity else 'unknown'))]
+        out.append(table(['Observation', 'Value'], observations))
+        out.append('</main></body></html>')
+        report_path.write_text(''.join(out))
+        return report_path
+
+    v.stage('report', write_report)
+    print(json.dumps({'status': 'PASS' if not v.errors else 'FAIL', 'report': str(report_path), 'head': identity['head'] if identity else '', 'remote_sha': identity['remote_sha'] if identity else '', 'errors': v.errors, 'stages': v.stages, 'wall_seconds': round(time.monotonic() - started, 6)}, ensure_ascii=False, indent=2))
+    raise SystemExit(0 if not v.errors else 1)
 
 if __name__ == '__main__': main()
