@@ -24,6 +24,6 @@ decoder_modules/tinycw_decoder/src/tinycw_fastcw.c is in detailed TinyCW scope w
 The three osa103 tool files are external_dependency inventory-only rows: source_modules/osa103_source/tools/extio_capture/ftd2xx_proxy.cpp; source_modules/osa103_source/tools/extio_capture/extio_host.cpp; source_modules/osa103_source/tools/osa103_stream_test.cpp.
 
 Validation provenance
-Exact final branch-tip provenance is recorded in the HTML test report, including the exact branch tip and artifact hashes.
+Exact final branch-tip provenance is recorded in the HTML test report.
 origin/master is only a comparison base, not validation provenance.
 Documentation-only static validation; no application source, build, deployment, end-to-end test, database table, or live-environment access is claimed.
