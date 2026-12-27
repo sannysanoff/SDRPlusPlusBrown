@@ -26,4 +26,5 @@ The three osa103 tool files are external_dependency inventory-only rows: source_
 Validation provenance
 Exact final branch-tip provenance is recorded in the HTML test report.
 origin/master is only a comparison base, not validation provenance.
+Static regression validation: `docs/functional-specification/validate_specification.py`.
 Documentation-only static validation; no application source, build, deployment, end-to-end test, database table, or live-environment access is claimed.

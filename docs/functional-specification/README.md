@@ -18,4 +18,6 @@ The 28 TETRA .c files are inventory-only; tinycw_fastcw.c is in detailed TinyCW 
 
 Exact final branch-tip provenance is recorded in the HTML test report; origin/master is only a comparison base.
 
+Static regression validation: `python3 docs/functional-specification/validate_specification.py --help`.
+
 Documentation only: no application source changes, build, deployment, end-to-end tests, database tables, or live-environment access.
