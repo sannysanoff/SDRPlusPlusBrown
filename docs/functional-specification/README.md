@@ -1,23 +1,12 @@
 # SDR++ Brown functional specification
 
-Shared handoff artifacts are indexed by `final/documentation/README.md`. Open `final/documentation/index.html` for the complete self-contained user guide.
+The complete self-contained guide and plain-text specification are maintained in the shared handoff:
 
-Detailed scope: 68 files and 3,262 conditions, including 117 preprocessor conditions.
+- `/common-volume/sdrpp-functional-spec/final/documentation/index.html`
+- `/common-volume/sdrpp-functional-spec/final/documentation/specification.txt`
 
-Inventory-only: 790 files and 33,950 conditions, including 3,190 preprocessor conditions.
+Scope: 66 user features organized by user scenarios and UI/core sections. Permitted inputs are HL2, Airspy discovery, SDR++ server connection, and RTL-SDR. Brown Audio includes shared-microphone behavior, and transmitter functions are covered where the selected source supports them. Multi-receiver WebSDR remains excluded. CW is one user feature with display and headless outputs; full-band figures are arithmetic planning estimates, not measured benchmarks.
 
-Complete static inventory: 858 files and 37,212 conditions, including 3,307 preprocessor conditions.
+Static validation entry point: `docs/functional-specification/validate_specification.py`; run it with the arguments recorded in the validation report.
 
-Scoped user features: 7; core beat-tone reception and TinyCW are one CW feature.
-
-Scope detail is limited to HL2, Airspy discovery, SDR++ server connection, RTL-SDR, Brown Audio sink/microphone, TX, and CW as one user feature.
-
-Shared UX covers waterfall clicks, the frequency selector, waterfall controls, and constellation/recovered-symbol display during digital-mode tuning before symbol decode.
-
-The 28 TETRA .c files are inventory-only; tinycw_fastcw.c is in detailed TinyCW scope; the three osa103 tool files are external_dependency inventory-only rows.
-
-Exact final branch-tip provenance and the validation report path are recorded in `final/documentation/README.md`; origin/master is only a comparison base.
-
-Static regression validation: `python3 docs/functional-specification/validate_specification.py --help`.
-
-Documentation only: no application source changes, build, deployment, end-to-end tests, database tables, or live-environment access.
+Documentation only: no application source changes, build, deployment, or end-to-end test execution is claimed.

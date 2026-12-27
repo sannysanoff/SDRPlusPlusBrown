@@ -1,32 +1,13 @@
-SDR++ Brown functional specification
+SDR++ Brown functional specification — repository pointer
 
-Detailed scope: 68 files and 3,262 conditions, including 117 preprocessor conditions.
-Inventory-only: 790 files and 33,950 conditions, including 3,190 preprocessor conditions.
-Complete static inventory: 858 files and 37,212 conditions, including 3,307 preprocessor conditions.
-Scoped user features: 7; core beat-tone reception and TinyCW are one CW feature.
+The complete hierarchical plain-text specification is maintained outside Git because of the repository file-size guard:
 
-Scope boundary
-Detailed documentation is limited to HL2, Airspy discovery, SDR++ server connection, RTL-SDR, Brown Audio sink/microphone, TX, and CW as one user feature. FT8, TETRA, M17, Radiosonde and every other non-TinyCW decoder, other radios/sinks, and WebSDR remain inventory-only. Catalog references to an excluded implementation do not promote it.
+/common-volume/sdrpp-functional-spec/final/documentation/specification.txt
 
-Shared UX workflows
-- Left-click a VFO body to select it; clicking an empty spectrum/waterfall position moves the selected VFO toward that frequency.
-- Upper-half click: increment the hovered digit. Lower-half click: decrement it. The mouse wheel steps the hovered digit; arrows, Backspace, Delete, Enter, copy and paste edit the frequency selector.
-- Drag the FFT/waterfall separator to resize the FFT view. Drag VFO borders to change bandwidth within module limits unless locked. Use the frequency scale to pan and the wheel or arrow keys for steps.
-- For digital-mode tuning before symbol decode, tune the VFO and start the relevant stream or module, then open the constellation or recovered-symbol display. Inspect the 1,024 complex samples and modulation symmetry as a visual checkpoint before symbol decode; the display does not itself decode a payload. Constellation samples outside ±1.5 are clipped.
+The self-contained HTML guide is:
 
-CW display outputs and conditional 100 kHz estimate
-CW display outputs are yellow carrier markers, cyan decoded-text markers, per-frequency Decodes rows, and batched stdout/Log Console or CLI text.
-Conditional 100 kHz planning estimate, not a measured benchmark: 160 active channels, one 12 s window per channel per 1 s round, 4.5 ms main-tone plus 1.6 ms conditioner/spectrogram and 1.5 ms serialized model work per channel-window. With four ideal front-end workers: 484 ms without batch gaps and 634 ms with ten 15 ms gaps. One worker: 1216 ms without gaps and 1366 ms with gaps. Scanner, channel-open, CTC, queue and host-load overhead are excluded.
+/common-volume/sdrpp-functional-spec/final/documentation/index.html
 
-Conditional 150 kHz 2 m planning configuration: CLI `--max-width 150` can cover 144000–144150 kHz when the input or recording span permits. The GUI manual slider alone does not provide the full 100 kHz range; the CLI width setting is independent of that slider.
+Scope: 66 user features organized by user scenarios and UI/core sections. Permitted inputs are HL2, Airspy discovery, SDR++ server connection, and RTL-SDR. Brown Audio includes shared-microphone behavior, and transmitter functions are covered where the selected source supports them. Multi-receiver WebSDR remains excluded. CW is one user feature with display and headless outputs; full-band figures are arithmetic planning estimates, not measured benchmarks.
 
-Inventory reconciliation
-The 28 TETRA .c files and 28 matching .h files under decoder_modules/ch_tetra_demodulator/src/decoder/ are inventory-only application_out_of_scope rows.
-decoder_modules/tinycw_decoder/src/tinycw_fastcw.c is in detailed TinyCW scope with 21 conditions.
-The three osa103 tool files are external_dependency inventory-only rows: source_modules/osa103_source/tools/extio_capture/ftd2xx_proxy.cpp; source_modules/osa103_source/tools/extio_capture/extio_host.cpp; source_modules/osa103_source/tools/osa103_stream_test.cpp.
-
-Validation provenance
-Exact final branch-tip provenance and the validation report path are recorded in `final/documentation/README.md`.
-origin/master is only a comparison base, not validation provenance.
-Static regression validation: `docs/functional-specification/validate_specification.py`.
-Documentation-only static validation; no application source, build, deployment, end-to-end test, database table, or live-environment access is claimed.
+Internal source inventory, source-line listings, condition registers, and implementation traceability are not reproduced in this repository pointer. Static validation entry point: docs/functional-specification/validate_specification.py. Documentation only: no application source changes, build, deployment, or end-to-end test execution is claimed.
