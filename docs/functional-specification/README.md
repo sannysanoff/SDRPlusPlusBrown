@@ -1,6 +1,6 @@
 # SDR++ Brown functional specification
 
-Open `index.html` in `/common-volume/INT-2-sdrpp-functional-spec/final/documentation/` for the complete self-contained user guide.
+Open `final/documentation/index.html` from the shared handoff volume for the complete self-contained user guide.
 
 Detailed scope: 68 files and 3,262 conditions, including 117 preprocessor conditions.
 
