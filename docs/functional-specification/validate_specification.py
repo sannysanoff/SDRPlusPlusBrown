@@ -218,6 +218,8 @@ def main():
             ['brown audio', 'microphone', 'transmit'],
         ]
         integration_bytes = 0
+        if len(generator.INTEGRATION_CHAPTERS) != len(required):
+            v.fail('source_coverage', 'integration appendix population differs', {'chapters': len(generator.INTEGRATION_CHAPTERS), 'required': len(required)})
         for number, ((title, filename), terms) in enumerate(zip(generator.INTEGRATION_CHAPTERS, required), 1):
             path = generator.INTEGRATION_DIR / filename
             if not path.exists():
@@ -304,6 +306,10 @@ def main():
         if re.search(r'<[^>]+>', text):
             v.fail('plain_text', 'HTML fragment in plain text')
         expected = coverage['expected']
+        headings = re.findall(r'(?m)^FEATURE (\d{3}) — ([^\n]+)$', text)
+        expected_headings = [(f'{index:03d}', coverage['features'][index]['name']) for index in expected]
+        if headings != expected_headings:
+            v.fail('plain_text', 'plain-text feature names differ', {'actual': headings[:8], 'expected': expected_headings[:8]})
         bodies = plain_feature_bodies(text, expected)
         mismatches = []
         for index in expected:
