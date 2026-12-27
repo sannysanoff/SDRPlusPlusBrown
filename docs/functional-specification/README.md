@@ -1,6 +1,6 @@
 # SDR++ Brown functional specification
 
-Open `final/documentation/index.html` from the shared handoff volume for the complete self-contained user guide.
+Shared handoff root: `/common-volume/sdrpp-functional-spec/`. Open `final/documentation/index.html` for the complete self-contained user guide.
 
 Detailed scope: 68 files and 3,262 conditions, including 117 preprocessor conditions.
 
