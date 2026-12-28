@@ -1,0 +1,13 @@
+SDR++ Brown functional specification — repository pointer
+
+The complete hierarchical plain-text specification is maintained outside Git because of the repository file-size guard:
+
+/common-volume/sdrpp-functional-spec/final/documentation/specification.txt
+
+The self-contained HTML guide is:
+
+/common-volume/sdrpp-functional-spec/final/documentation/index.html
+
+Scope: 66 user features organized by user scenarios and UI/core sections. Permitted inputs are HL2, Airspy discovery, SDR++ server connection, and RTL-SDR. Brown Audio includes shared-microphone behavior, and transmitter functions are covered where the selected source supports them. Multi-receiver WebSDR remains excluded. CW is one user feature with display and headless outputs; full-band figures are arithmetic planning estimates, not measured benchmarks.
+
+Internal source inventory, source-line listings, condition registers, and implementation traceability are not reproduced in this repository pointer. Static validation entry point: docs/functional-specification/validate_specification.py. Documentation only: no application source changes, build, deployment, or end-to-end test execution is claimed.
