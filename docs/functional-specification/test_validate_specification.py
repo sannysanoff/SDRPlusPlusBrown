@@ -252,14 +252,120 @@ class MainFlowTests(unittest.TestCase):
         self.assertEqual(payload['status'], 'PASS')
         self.assertEqual(payload['errors'], [])
         self.assertEqual(payload['features'], 66)
+        after_log = next(item for item in payload['stages'] if item['name'] == 'report_after_log')
+        self.assertIn(f"<td>report_after_log timing</td><td>{after_log['duration_seconds']:.6f} s</td>", self.report.read_text())
+
+    def test_retry_accounting_is_normalized_across_heads(self):
+        head = self.git(self.checkout, 'rev-parse', 'HEAD')
+        log_path = self.base / 'work/hierarchical/validation-log.jsonl'
+        rows = [
+            {'report_path': str(self.report), 'head': 'previous-head', 'attempt': 1, 'status': 'PASS'},
+            {'report_path': str(self.report), 'head': head, 'attempt': 1, 'status': 'FAIL'},
+            {'report_path': str(self.root / 'other-report.html'), 'head': head, 'attempt': 1, 'status': 'FAIL'},
+        ]
+        log_path.write_text('\n'.join(json.dumps(row) for row in rows) + '\n')
+        result = self.run_validator()
+        payload = self.payload(result)
+        self.assertEqual(result.returncode, 0, payload)
+        self.assertEqual(payload['attempts'], 3)
+        self.assertEqual(payload['retries'], 1)
+        self.assertEqual(payload['cross_head_attempts'], 1)
+        report = self.report.read_text()
+        self.assertIn('<td>Cross-HEAD attempts</td>', report)
+        self.assertIn('<td>Attempts / retries</td><td>3 total for report path; 1 retries for current HEAD</td>', report)
+        self.assertIn('previous-head', report)
+        logged = [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()]
+        current = [row for row in logged if row.get('report_path') == str(self.report) and row.get('head') == head and row.get('attempt') == 3]
+        self.assertEqual(len(current), 1)
+        self.assertEqual(current[0]['cross_head_attempts'], 1)
 
     def test_main_rejects_stale_source_body(self):
         path = self.base / 'work/hierarchical/deep/deep-01.txt'
-        path.write_text(path.read_text().replace('A receiving session begins', 'A stale receiving session begins', 1))
+        original = path.read_text()
+        path.write_text(original.replace('A receiving session begins', 'A stale receiving session begins', 1))
         payload = self.assert_failed_stage(self.run_validator(), 'source_artifacts', 'final artifacts differ from generator source')
         mismatches = json.dumps(payload['errors'], ensure_ascii=False)
         self.assertIn('HTML', mismatches)
         self.assertIn('plain text', mismatches)
+        path.write_text(original)
+        generator = self.base / 'work/hierarchical/build_guide.py'
+        self.command(sys.executable, str(generator))
+        cases = [
+            ('quick-start', 'work/hierarchical/build_guide.py', 'A complete reception session starts', 'A stale coordinated quick-start edit'),
+            ('scope', 'work/hierarchical/build_guide.py', 'This guide contains 66 user features', 'This stale coordinated scope edit contains 66 user features'),
+            ('dependency', 'work/hierarchical/build_guide.py', 'These names describe application usage only', 'These stale coordinated dependency names describe application usage only'),
+            ('chapter-intro', 'work/hierarchical/build_guide.py', 'Choose a permitted receiver, condition its I/Q stream', 'Choose a stale coordinated chapter receiver, condition its I/Q stream'),
+            ('integration-01', 'work/hierarchical/integration/integration-01.txt', 'This appendix describes the receiver as one connected signal chain', 'This stale coordinated signal-chain appendix describes the receiver as one connected signal chain'),
+            ('integration-02', 'work/hierarchical/integration/integration-02.txt', 'This appendix treats application state, the interface, audio routing, and remote control', 'This stale coordinated application appendix treats application state, the interface, audio routing, and remote control'),
+            ('integration-03', 'work/hierarchical/integration/integration-03.txt', 'This appendix explains how to choose between ordinary analog reception', 'This stale coordinated decoder appendix explains how to choose between ordinary analog reception'),
+            ('integration-04', 'work/hierarchical/integration/integration-04.txt', 'This appendix describes how the selectable RF inputs, Brown Audio output, shared microphone', 'This stale coordinated input/audio appendix describes how the selectable RF inputs, Brown Audio output, shared microphone'),
+        ]
+        for label, relative, old, new in cases:
+            with self.subTest(section=label):
+                source = self.base / relative
+                original = source.read_text()
+                try:
+                    self.assertIn(old, original)
+                    source.write_text(original.replace(old, new, 1))
+                    self.command(sys.executable, str(generator))
+                    payload = self.assert_failed_stage(self.run_validator(), 'source_artifacts', 'reviewed non-feature source changed')
+                    section = 'quick-start/scope/dependencies/chapter-intro' if relative.endswith('build_guide.py') else Path(relative).stem
+                    self.assertIn(section, json.dumps(payload['errors'], ensure_ascii=False))
+                finally:
+                    source.write_text(original)
+                    self.command(sys.executable, str(generator))
+
+    def test_main_rejects_isolated_non_feature_artifact_mutations(self):
+        generator = self.base / 'work/hierarchical/build_guide.py'
+        html_path = self.base / 'final/documentation/index.html'
+        plain_path = self.base / 'final/documentation/specification.txt'
+        handoff_path = self.base / 'final/user-facing-documentation.txt'
+        metrics_path = self.base / 'work/hierarchical/build-metrics.json'
+        cases = [
+            ('quick-start', 'A complete reception session starts', 'A stale isolated quick-start artifact edit'),
+            ('integration-01', 'This appendix describes the receiver as one connected signal chain', 'This stale isolated signal-chain artifact edit describes the receiver as one connected signal chain'),
+        ]
+        for label, old, new in cases:
+            with self.subTest(section=label):
+                artifacts = [html_path, plain_path, handoff_path]
+                originals = {path: path.read_text() for path in artifacts}
+                original_metrics = metrics_path.read_text()
+                try:
+                    for path in artifacts:
+                        self.assertIn(old, originals[path])
+                        path.write_text(originals[path].replace(old, new, 1))
+                    metrics = json.loads(original_metrics)
+                    metrics.update({
+                        'html_bytes': html_path.stat().st_size, 'html_sha256': validator.digest(html_path),
+                        'plain_text_bytes': plain_path.stat().st_size,
+                    })
+                    metrics_path.write_text(json.dumps(metrics))
+                    payload = self.assert_failed_stage(self.run_validator(), 'source_artifacts', 'final artifacts differ from generator source')
+                    statuses = {item['name']: item['status'] for item in payload['stages']}
+                    self.assertEqual(statuses.get('artifacts'), 'PASS', payload)
+                    self.assertIn('generated non-feature content', json.dumps(payload['errors'], ensure_ascii=False))
+                finally:
+                    for path, content in originals.items():
+                        path.write_text(content)
+                    metrics_path.write_text(original_metrics)
+                    self.command(sys.executable, str(generator))
+                clean = self.run_validator()
+                self.assertEqual(clean.returncode, 0, self.payload(clean))
+
+    def test_main_rejects_coordinated_template_mutation(self):
+        generator = self.base / 'work/hierarchical/build_guide.py'
+        original = generator.read_text()
+        try:
+            self.assertIn('background:#111820', original)
+            generator.write_text(original.replace('background:#111820', 'background:#111821', 1))
+            self.command(sys.executable, str(generator))
+            payload = self.assert_failed_stage(self.run_validator(), 'source_artifacts', 'reviewed non-feature source changed')
+            self.assertIn('generator-template', json.dumps(payload['errors'], ensure_ascii=False))
+        finally:
+            generator.write_text(original)
+            self.command(sys.executable, str(generator))
+        clean = self.run_validator()
+        self.assertEqual(clean.returncode, 0, self.payload(clean))
 
     def test_main_rejects_commented_feature(self):
         path = self.base / 'final/documentation/index.html'
@@ -349,24 +455,43 @@ class MainFlowTests(unittest.TestCase):
         before = self.root / 'unit-before.json'
         after = self.root / 'unit-after.json'
         before.write_text(json.dumps({
-            'status': 'PASS', 'errors': [], 'testsRun': 1,
-            'counts': {'PASS': 1, 'FAIL': 0, 'ERROR': 0, 'SKIP': 0},
-            'tests': [{'name': 'before case', 'status': 'PASS', 'duration_seconds': 0.1}],
+            'status': 'FAIL', 'errors': [{'name': 'matching failure', 'status': 'FAIL'}], 'testsRun': 4,
+            'counts': {'PASS': 2, 'FAIL': 1, 'ERROR': 1, 'SKIP': 0},
+            'tests': [
+                {'name': 'matching case', 'status': 'PASS', 'duration_seconds': 0.1},
+                {'name': 'matching failure', 'status': 'FAIL', 'duration_seconds': 0.2},
+                {'name': 'before-only case', 'status': 'PASS', 'duration_seconds': 0.3},
+                {'name': 'before-only error', 'status': 'ERROR', 'duration_seconds': 0.4},
+            ],
         }))
         after.write_text(json.dumps({
-            'status': 'PASS', 'errors': [], 'testsRun': 2,
-            'counts': {'PASS': 2, 'FAIL': 0, 'ERROR': 0, 'SKIP': 0},
+            'status': 'PASS', 'errors': [], 'testsRun': 5,
+            'counts': {'PASS': 5, 'FAIL': 0, 'ERROR': 0, 'SKIP': 0},
             'tests': [
-                {'name': 'before case', 'status': 'PASS', 'duration_seconds': 0.1},
-                {'name': 'after case', 'status': 'PASS', 'duration_seconds': 0.2},
+                {'name': 'matching case', 'status': 'PASS', 'duration_seconds': 0.1},
+                {'name': 'matching failure', 'status': 'PASS', 'duration_seconds': 0.2},
+                {'name': 'current-only one', 'status': 'PASS', 'duration_seconds': 0.3},
+                {'name': 'current-only two', 'status': 'PASS', 'duration_seconds': 0.4},
+                {'name': 'current-only three', 'status': 'PASS', 'duration_seconds': 0.5},
             ],
         }))
         result = self.run_validator('--unit-results', str(after), '--unit-results-before', str(before))
         payload = self.payload(result)
         self.assertEqual(result.returncode, 0, payload)
+        population = payload['unit_tests']['population']
+        self.assertEqual(population['matching'], 2)
+        self.assertEqual(population['before_only'], 2)
+        self.assertEqual(population['current_only'], 3)
+        self.assertEqual(population['before_counts'], {'PASS': 2, 'FAIL': 1, 'ERROR': 1, 'SKIP': 0})
+        self.assertEqual(population['current_counts'], {'PASS': 5, 'FAIL': 0, 'ERROR': 0, 'SKIP': 0})
         report = self.report.read_text()
-        self.assertIn('after case', report)
-        self.assertIn('<td>Unit tests</td><td>1</td><td>2</td><td>+1</td>', report)
+        self.assertIn('before-only error', report)
+        self.assertIn('current-only one', report)
+        self.assertIn('<td>Matching test names</td><td>2</td><td>2</td><td>+0</td>', report)
+        self.assertIn('<td>Before-only test names</td><td>2</td><td>0</td><td>-2</td>', report)
+        self.assertIn('<td>Current-only test names</td><td>0</td><td>3</td><td>+3</td>', report)
+        self.assertIn('<td>Unit test population (raw)</td><td>4</td><td>5</td><td>n/a</td>', report)
+        self.assertNotIn('<td>Unit tests</td><td>4</td><td>5</td><td>+1</td>', report)
 
     def test_unit_results_reject_invalid_status(self):
         path = self.root / 'unit-invalid.json'
@@ -376,6 +501,28 @@ class MainFlowTests(unittest.TestCase):
             'tests': [{'name': 'invalid case', 'status': 'FAIL'}],
         }))
         self.assert_failed_stage(self.run_validator('--unit-results', str(path)), 'unit_tests', 'unit tests or directed fixtures did not pass')
+
+    def test_unit_results_reject_inconsistent_before_status(self):
+        after = self.root / 'unit-after-status.json'
+        after.write_text(json.dumps({
+            'status': 'PASS', 'errors': [], 'testsRun': 1,
+            'counts': {'PASS': 1, 'FAIL': 0, 'ERROR': 0, 'SKIP': 0},
+            'tests': [{'name': 'current case', 'status': 'PASS'}],
+        }))
+        cases = [
+            ('pass_with_fail_row', 'PASS', {'PASS': 0, 'FAIL': 1, 'ERROR': 0, 'SKIP': 0}, [{'name': 'before failure', 'status': 'FAIL'}]),
+            ('fail_with_pass_row', 'FAIL', {'PASS': 1, 'FAIL': 0, 'ERROR': 0, 'SKIP': 0}, [{'name': 'before pass', 'status': 'PASS'}]),
+        ]
+        for label, status, counts, rows in cases:
+            with self.subTest(case=label):
+                before = self.root / f'unit-before-{label}.json'
+                before.write_text(json.dumps({
+                    'status': status, 'errors': [], 'testsRun': 1, 'counts': counts, 'tests': rows,
+                }))
+                self.assert_failed_stage(
+                    self.run_validator('--unit-results', str(after), '--unit-results-before', str(before)),
+                    'unit_tests', 'unit test before status does not match test rows',
+                )
 
 
 if __name__ == '__main__':

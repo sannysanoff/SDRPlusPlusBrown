@@ -23,6 +23,14 @@ FORBIDDEN = [
     ('network_literal', r'(?i)(?:localhost|127\.0\.0\.1|https?://|(?:\d{1,3}\.){3}\d{1,3}|\bport\s*\d+)'),
     ('cli_flag', r'(?<!\w)--[A-Za-z][A-Za-z0-9_-]*'),
 ]
+REVIEWED_NON_FEATURE_HASHES = {
+    'quick-start/scope/dependencies/chapter-intro': 'cfd0771033489d5b786740c1339a2530ae58b4d312423d962d65e7e0ec170c4d',
+    'generator-template': '6871839fcf3becdd120eba278c22384eba04467af01aab75dfc7a7e2a391f786',
+    'integration-01': '0ba86aacefb5016f1f314c617ab94232b8832a0bd0daef4dbcc6b0e88752bf64',
+    'integration-02': '625185e6fb0af57b6529710e4991a04598ed89e5595977111b17a30bcee6ac87',
+    'integration-03': '9325fe0a90cfc3ff48ed1d05b2b7154a1443bdf509e43f336ffb27024f91b303',
+    'integration-04': '51e4a07f170995536577206b703b632bab9eac810c9708182df422246754ad21',
+}
 
 
 def git(repo, *args):
@@ -252,6 +260,42 @@ def source_narrative_mismatches(generator, sections, html_document, plain_text):
                 })
         except Exception as error:
             mismatches.append({'artifact': 'plain text', 'index': index, 'error': str(error)})
+    if not mismatches:
+        for artifact, actual, expected in [('HTML', html_document, expected_html), ('plain text', plain_text, expected_plain)]:
+            if actual == expected:
+                continue
+            offset = next((pos for pos, pair in enumerate(zip(actual, expected)) if pair[0] != pair[1]), min(len(actual), len(expected)))
+            mismatches.append({
+                'artifact': artifact, 'section': 'generated non-feature content', 'offset': offset,
+                'actual': actual[offset:offset + 160], 'expected': expected[offset:offset + 160],
+            })
+    return mismatches
+
+
+def reviewed_non_feature_mismatches(generator):
+    payload = {
+        'quick': generator.QUICK,
+        'scope_heading': generator.SCOPE_HEADING,
+        'scope_paragraphs': generator.SCOPE_PARAGRAPHS,
+        'dependency_intro': generator.DEPENDENCY_INTRO,
+        'dependencies': generator.DEPENDENCIES,
+        'chapters': generator.CHAPTERS,
+        'integration_chapters': generator.INTEGRATION_CHAPTERS,
+    }
+    label = 'quick-start/scope/dependencies/chapter-intro'
+    actual = {label: hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()}
+    generator_source = Path(generator.__file__).read_text().replace(str(generator.ROOT), '<handoff-root>')
+    actual['generator-template'] = hashlib.sha256(generator_source.encode()).hexdigest()
+    mismatches = []
+    for _, filename in generator.INTEGRATION_CHAPTERS:
+        section = filename.removesuffix('.txt')
+        try:
+            actual[section] = digest(generator.INTEGRATION_DIR / filename)
+        except Exception as error:
+            mismatches.append({'section': section, 'error': str(error)})
+    for section, expected in REVIEWED_NON_FEATURE_HASHES.items():
+        if section in actual and actual[section] != expected:
+            mismatches.append({'section': section, 'expected': expected, 'actual': actual[section]})
     return mismatches
 
 
@@ -275,6 +319,43 @@ def metric(value):
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return f'{value:,}'
     return str(value)
+
+
+def unit_status_counts(rows):
+    return {status: sum(row.get('status') == status for row in rows) for status in ['PASS', 'FAIL', 'ERROR', 'SKIP']}
+
+
+def unit_counts_match(data, rows):
+    counts = data.get('counts')
+    expected = unit_status_counts(rows)
+    return (
+        type(data.get('testsRun')) is int and data.get('testsRun') == len(rows)
+        and isinstance(counts, dict) and set(counts) == set(expected)
+        and all(type(counts.get(status)) is int for status in expected) and counts == expected
+    )
+
+
+def unit_population(before, current):
+    before_rows = before.get('tests', [])
+    current_rows = current.get('tests', [])
+    before_names = [row['name'] for row in before_rows]
+    current_names = [row['name'] for row in current_rows]
+    before_status = {row['name']: row['status'] for row in before_rows}
+    current_status = {row['name']: row['status'] for row in current_rows}
+    matching_names = [name for name in current_names if name in before_status]
+    before_only_names = [name for name in before_names if name not in current_status]
+    current_only_names = [name for name in current_names if name not in before_status]
+    matching_rows = [row for row in before_rows if row['name'] in before_status and row['name'] in current_status]
+    current_matching_rows = [row for row in current_rows if row['name'] in before_status]
+    before_only_rows = [row for row in before_rows if row['name'] not in current_status]
+    current_only_rows = [row for row in current_rows if row['name'] not in before_status]
+    return {
+        'matching': len(matching_names), 'before_only': len(before_only_names), 'current_only': len(current_only_names),
+        'matching_names': matching_names, 'before_only_names': before_only_names, 'current_only_names': current_only_names,
+        'before_counts': unit_status_counts(before_rows), 'current_counts': unit_status_counts(current_rows),
+        'matching_before_counts': unit_status_counts(matching_rows), 'matching_current_counts': unit_status_counts(current_matching_rows),
+        'before_only_counts': unit_status_counts(before_only_rows), 'current_only_counts': unit_status_counts(current_only_rows),
+    }
 
 
 class Validation:
@@ -545,15 +626,20 @@ def main():
         document = artifact['document']
         text = plain.read_text()
         mismatches = source_narrative_mismatches(generator, sections, document, text)
-        samples = []
+        baseline_mismatches = reviewed_non_feature_mismatches(generator)
+        items = baseline_mismatches + mismatches
+        if baseline_mismatches:
+            v.fail('source_artifacts', 'reviewed non-feature source changed', baseline_mismatches)
         if mismatches:
             v.fail('source_artifacts', 'final artifacts differ from generator source', mismatches[:8])
+        samples = []
+        if items:
             samples = [{
-                'sample': f"{item.get('artifact', 'artifact')} {item.get('index', '')}".strip(),
+                'sample': item.get('section') or f"{item.get('artifact', 'artifact')} {item.get('index', '')}".strip(),
                 'before': item.get('expected', item.get('error', 'n/a')),
                 'after': item.get('actual', 'n/a'),
                 'delta': 'mismatch',
-            } for item in mismatches[:4]]
+            } for item in items[:4]]
         else:
             expected_html = generator.build_document(sections)
             expected_plain = generator.plain_document(sections)
@@ -577,7 +663,11 @@ def main():
                     'before': expected_plain_body[:220], 'after': actual_plain_body[:220],
                     'delta': 'match' if expected_plain_body == actual_plain_body else 'mismatch',
                 })
-        return {'mismatches': len(mismatches), 'samples': samples}
+            for section, expected in REVIEWED_NON_FEATURE_HASHES.items():
+                samples.append({
+                    'sample': f'Reviewed non-feature source {section}', 'before': expected, 'after': expected, 'delta': 'match',
+                })
+        return {'mismatches': len(items), 'samples': samples}
 
     results['source_artifacts'] = v.stage('source_artifacts', source_artifacts)
 
@@ -700,48 +790,71 @@ def main():
         if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
             v.fail('unit_tests', 'unit test results must contain valid test rows')
             return None
+        names = [row.get('name') for row in rows]
+        if any(not isinstance(name, str) or not name for name in names) or len(set(names)) != len(names):
+            v.fail('unit_tests', 'unit test names must be unique nonempty strings', names)
+            return None
         invalid = [row for row in rows if row.get('status') not in {'PASS', 'SKIP'}]
         if data.get('status') != 'PASS' or data.get('errors') or invalid:
             v.fail('unit_tests', 'unit tests or directed fixtures did not pass', {'status': data.get('status'), 'errors': data.get('errors'), 'invalid': invalid})
-        expected_counts = {status: sum(row.get('status') == status for row in rows) for status in ['PASS', 'FAIL', 'ERROR', 'SKIP']}
         counts = data.get('counts')
-        counts_match = (
-            isinstance(counts, dict)
-            and set(counts) == set(expected_counts)
-            and all(type(counts.get(status)) is int for status in expected_counts)
-            and counts == expected_counts
-        )
-        if type(data.get('testsRun')) is not int or data.get('testsRun') != len(rows) or not counts_match:
+        if not unit_counts_match(data, rows):
             v.fail('unit_tests', 'unit test summary does not match test rows', {
                 'testsRun': data.get('testsRun'), 'expected_testsRun': len(rows),
-                'counts': counts, 'expected_counts': expected_counts,
+                'counts': counts, 'expected_counts': unit_status_counts(rows),
             })
         before = None
+        data['population'] = None
         if args.unit_results_before:
             before = json.loads(args.unit_results_before.read_text())
-            if not isinstance(before, dict) or not isinstance(before.get('tests'), list):
+            before_rows = before.get('tests') if isinstance(before, dict) else None
+            if not isinstance(before_rows, list) or not before_rows or any(not isinstance(row, dict) for row in before_rows):
                 v.fail('unit_tests', 'unit test before results are invalid')
                 before = None
+            else:
+                before_names = [row.get('name') for row in before_rows]
+                invalid_before = [row for row in before_rows if row.get('status') not in {'PASS', 'FAIL', 'ERROR', 'SKIP'}]
+                before_counts = unit_status_counts(before_rows)
+                expected_before_status = 'FAIL' if before.get('errors') or before_counts['FAIL'] or before_counts['ERROR'] else 'PASS'
+                if before.get('status') not in {'PASS', 'FAIL'} or invalid_before or any(not isinstance(name, str) or not name for name in before_names) or len(set(before_names)) != len(before_names):
+                    v.fail('unit_tests', 'unit test before results are invalid', {'status': before.get('status'), 'invalid': invalid_before, 'names': before_names})
+                    before = None
+                elif before.get('status') != expected_before_status:
+                    v.fail('unit_tests', 'unit test before status does not match test rows', {
+                        'status': before.get('status'), 'expected': expected_before_status, 'counts': before_counts,
+                    })
+                    before = None
+                elif not unit_counts_match(before, before_rows):
+                    v.fail('unit_tests', 'unit test before summary does not match test rows', {
+                        'testsRun': before.get('testsRun'), 'expected_testsRun': len(before_rows),
+                        'counts': before.get('counts'), 'expected_counts': unit_status_counts(before_rows),
+                    })
+                    before = None
+        if before:
+            data['population'] = unit_population(before, data)
         data['before'] = before
         data['requested'] = True
         return data
 
     results['unit_tests'] = v.stage('unit_tests', unit_tests)
 
-    previous = []
+    previous_path = []
     if log_path.exists():
         try:
             rows = [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()]
             if any(not isinstance(row, dict) for row in rows):
                 raise ValueError('validation log entries must be JSON objects')
-            previous = [row for row in rows if row.get('report_path') == str(args.report)]
+            previous_path = [row for row in rows if row.get('report_path') == str(args.report)]
         except Exception as error:
             v.fail('log', 'validation log could not be read', type(error).__name__ + ': ' + str(error))
-    attempts = len(previous) + 1
-    retries = len(previous)
     head = results['repository_scope']['head'] if results['repository_scope'] else ''
     branch = results['repository_scope']['branch'] if results['repository_scope'] else args.branch
     scope = results['repository_scope'] or {}
+    previous = [row for row in previous_path if row.get('head') == head]
+    cross_head_previous = [row for row in previous_path if row.get('head') != head]
+    attempts = len(previous_path) + 1
+    retries = len(previous)
+    cross_head_attempts = len(cross_head_previous)
     coverage = results['source_coverage'] or {}
     artifact = results['html_structure'] or {}
     before = results['before_after'] or {}
@@ -762,6 +875,7 @@ def main():
         status = v.status
         wall = round(time.monotonic() - started, 6) if current_wall is None else current_wall
         report_duration = f'{report_seconds:.6f} s' if isinstance(report_seconds, (int, float)) else 'n/a'
+        after_log_duration = next((item['duration_seconds'] for item in reversed(v.stages) if item['name'] == 'report_after_log'), None)
         counts = before.get('counts', {})
         features_after = len(artifact['features']) if artifact.get('features') is not None else None
         source_after = coverage.get('deep_bytes', 0) + coverage.get('integration_bytes', 0) if coverage and coverage.get('deep_bytes') is not None and coverage.get('integration_bytes') is not None else None
@@ -771,10 +885,24 @@ def main():
         unit_before_rows = unit_before.get('tests', []) if unit_before else []
         unit_before_count = len(unit_before_rows) if unit_before else None
         unit_after_count = len(unit_rows) if unit.get('requested') else None
+        population = unit.get('population') or {}
 
         def count_row(label, count_in, count_out, assessment):
             return [label, metric(count_in), metric(count_out), delta(count_in, count_out), assessment]
 
+        def status_summary(values):
+            return ' / '.join(f'{values.get(status, 0)} {status}' for status in ['PASS', 'FAIL', 'ERROR', 'SKIP'])
+
+        if population:
+            unit_count_rows = [
+                ['Unit test population (raw)', metric(unit_before_count), metric(unit_after_count), 'n/a', f"Raw delta {delta(unit_before_count, unit_after_count)} only; {population['matching']} matching, {population['before_only']} before-only, {population['current_only']} current-only; not clean regression coverage"],
+                count_row('Matching test names', population['matching'], population['matching'], f"Before {status_summary(population['matching_before_counts'])} → current {status_summary(population['matching_current_counts'])}"),
+                count_row('Before-only test names', population['before_only'], 0, f"Before {status_summary(population['before_only_counts'])}; absent from current"),
+                count_row('Current-only test names', 0, population['current_only'], f"Current {status_summary(population['current_only_counts'])}; no before status"),
+            ]
+            unit_count_rows += [count_row(f'Unit test {status} status', population['before_counts'].get(status), population['current_counts'].get(status), 'Historical status counts; population churn means deltas are not clean coverage') for status in ['PASS', 'FAIL', 'ERROR', 'SKIP']]
+        else:
+            unit_count_rows = [count_row('Unit tests', unit_before_count, unit_after_count, 'Validated unit-result population; n/a when not supplied')]
         count_rows = [
             count_row('Catalog entries', len(coverage['features']) if coverage.get('features') is not None else None, catalog_after, '67 input rows → 66 approved + 1 excluded (WebSDR/KiwiSDR)'),
             count_row('Source narrative bytes', coverage.get('first_pass_bytes'), source_after, 'First-pass narratives → deep sources + four integration appendices'),
@@ -784,8 +912,7 @@ def main():
             count_row('Chapters', counts.get('before_chapters'), plain_result.get('chapters'), 'Seven chapters'),
             count_row('Integration appendices', counts.get('before_integrations'), plain_result.get('integrations'), 'Cross-feature signal chain, application, decoder, input/audio/TX'),
             count_row('Application source changes', None, application_changes, 'Committed + uncommitted + untracked scope; documentation-only expected'),
-            count_row('Unit tests', unit_before_count, unit_after_count, 'Validated unit-result population; n/a when not supplied'),
-        ]
+        ] + unit_count_rows
         sample_items = list(before.get('samples', [])) + list(source_result.get('samples', []))
         sample_rows = [[item.get('sample', 'n/a'), metric(item.get('before')), metric(item.get('after')), metric(item.get('delta'))] for item in sample_items]
         if not sample_rows:
@@ -794,10 +921,18 @@ def main():
         artifact_rows = [[item['path'], metric(item.get('bytes')), item.get('sha256', 'n/a')] for item in v.artifacts]
         base_metric_rows = [[key, metric(base_metrics.get(key))] for key in ['html_bytes', 'plain_text_bytes', 'feature_sections', 'input_catalog_entries', 'approved_scope_entries', 'chapters', 'integration_appendices']]
         prior_status = {row.get('name'): row.get('status') for row in unit_before_rows}
+        current_by_name = {row.get('name'): row for row in unit_rows}
+        before_only_names = set(population.get('before_only_names', []))
+        ordered_rows = unit_rows + [row for row in unit_before_rows if row.get('name') in before_only_names]
         unit_result_rows = []
-        for row in unit_rows:
-            duration = row.get('duration_seconds')
-            unit_result_rows.append([row.get('name', 'n/a'), prior_status.get(row.get('name'), 'n/a'), row.get('status', 'n/a'), f'{duration:.6f} s' if isinstance(duration, (int, float)) else 'n/a'])
+        for row in ordered_rows:
+            name = row.get('name', 'n/a')
+            current_row = current_by_name.get(name)
+            duration = current_row.get('duration_seconds') if current_row else None
+            unit_result_rows.append([
+                name, prior_status.get(name, 'n/a'), current_row.get('status', 'n/a') if current_row else 'absent',
+                f'{duration:.6f} s' if isinstance(duration, (int, float)) else 'n/a',
+            ])
         if not unit_result_rows:
             unit_result_rows = [['Unit test results', 'n/a', 'n/a', 'n/a']]
         previous_failures = [{'attempt': item.get('attempt'), 'status': item.get('status'), 'errors': item.get('errors', [])} for item in previous if item.get('status') != 'PASS']
@@ -812,8 +947,11 @@ def main():
         observations = [
             ('Current errors', json.dumps(v.errors, ensure_ascii=False)),
             ('Previous failed runs', json.dumps(previous_failures, ensure_ascii=False)),
-            ('Attempts / retries', f'{attempts} / {retries} for this exact report path'),
+            ('Unit test population', json.dumps(population, ensure_ascii=False)),
+            ('Attempts / retries', f'{attempts} total for report path; {retries} retries for current HEAD'),
+            ('Cross-HEAD attempts', json.dumps([{'head': item.get('head'), 'attempt': item.get('attempt'), 'status': item.get('status')} for item in cross_head_previous], ensure_ascii=False)),
             ('Wall durations', f'Current wall={wall:.6f} s; outer through report={outer_wall:.6f} s; last report stage={report_duration}'),
+            ('report_after_log timing', f'{after_log_duration:.6f} s' if isinstance(after_log_duration, (int, float)) else 'n/a'),
             ('Unit test wall', f"{unit['wall_seconds']:.6f} s" if isinstance(unit.get('wall_seconds'), (int, float)) else 'n/a'),
             ('Skips', 'Application build, deployment, runtime/end-to-end tests, database and live-environment checks: n/a for documentation-only work'),
             ('Tables affected', 'n/a — documentation-only'),
@@ -865,7 +1003,7 @@ def main():
         run = {
             'timestamp_utc': datetime.now(timezone.utc).isoformat(), 'status': v.status,
             'branch': branch, 'head': head, 'remote': scope.get('remote'), 'report_path': str(args.report),
-            'written_report': report_result.get('written'), 'attempt': attempts, 'retries': retries,
+            'written_report': report_result.get('written'), 'attempt': attempts, 'retries': retries, 'cross_head_attempts': cross_head_attempts,
             'wall_seconds': round(time.monotonic() - started, 6),
             'report_stage_seconds': report_durations[-1] if report_durations else None,
             'outer_wall_seconds': round(time.monotonic() - started, 6),
@@ -882,6 +1020,8 @@ def main():
     v.stage('log', finalize)
     logged_error_count = len(v.errors)
     emit_report('report_after_log')
+    if report_result.get('error') is None:
+        emit_report('report_final')
     if len(v.errors) != logged_error_count:
         before_log_final = len(v.errors)
         v.stage('log_final', finalize)
@@ -889,14 +1029,15 @@ def main():
             emit_report('report_log_failure')
     process_wall = round(time.monotonic() - started, 6)
     report_stage_seconds = next((item['duration_seconds'] for item in reversed(v.stages) if item['name'].startswith('report')), 'n/a')
+    report_after_log_seconds = next((item['duration_seconds'] for item in reversed(v.stages) if item['name'] == 'report_after_log'), 'n/a')
     payload = {
         'status': v.status, 'report': report_result.get('written') or str(args.report), 'requested_report': str(args.report),
-        'head': head, 'branch': branch, 'merge_base': scope.get('merge_base'), 'attempts': attempts, 'retries': retries,
-        'validation_wall_seconds': process_wall, 'report_stage_seconds': report_stage_seconds, 'outer_wall_seconds': process_wall,
+        'head': head, 'branch': branch, 'merge_base': scope.get('merge_base'), 'attempts': attempts, 'retries': retries, 'cross_head_attempts': cross_head_attempts,
+        'validation_wall_seconds': process_wall, 'report_stage_seconds': report_stage_seconds, 'report_after_log_seconds': report_after_log_seconds, 'outer_wall_seconds': process_wall,
         'process_wall_seconds': process_wall, 'html_bytes': artifact.get('size'), 'plain_text_bytes': plain_result.get('bytes'),
         'features': len(artifact['features']) if artifact.get('features') is not None else 'n/a',
         'base_metrics': {key: metric(base_metrics.get(key)) for key in ['html_bytes', 'plain_text_bytes', 'feature_sections', 'input_catalog_entries', 'approved_scope_entries', 'chapters', 'integration_appendices']},
-        'unit_tests': {'requested': bool(unit.get('requested')), 'testsRun': unit.get('testsRun', 'n/a'), 'counts': unit.get('counts', 'n/a'), 'wall_seconds': unit.get('wall_seconds', 'n/a')},
+        'unit_tests': {'requested': bool(unit.get('requested')), 'testsRun': unit.get('testsRun', 'n/a'), 'counts': unit.get('counts', 'n/a'), 'wall_seconds': unit.get('wall_seconds', 'n/a'), 'population': unit.get('population')},
         'errors': v.errors, 'stages': v.stages, 'repository_scope': scope,
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
