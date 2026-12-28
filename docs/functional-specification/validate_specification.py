@@ -758,13 +758,14 @@ def main():
     }
     report_result = {}
 
-    def render_report(report_seconds=0.0, outer_wall=0.0, current_wall=None):
+    def render_report(report_seconds: float | None = None, outer_wall: float = 0.0, current_wall: float | None = None):
         status = v.status
         wall = round(time.monotonic() - started, 6) if current_wall is None else current_wall
+        report_duration = f'{report_seconds:.6f} s' if isinstance(report_seconds, (int, float)) else 'n/a'
         counts = before.get('counts', {})
         features_after = len(artifact['features']) if artifact.get('features') is not None else None
         source_after = coverage.get('deep_bytes', 0) + coverage.get('integration_bytes', 0) if coverage and coverage.get('deep_bytes') is not None and coverage.get('integration_bytes') is not None else None
-        catalog_after = len(coverage['features']) if coverage.get('features') is not None else None
+        catalog_after = len(coverage['expected']) if coverage.get('expected') is not None else None
         application_changes = len([path for path in scope.get('changed', []) if not path.startswith(DOC_ROOT)]) if scope else None
         unit_rows = unit.get('tests', []) if unit.get('requested') and isinstance(unit.get('tests'), list) else []
         unit_before_rows = unit_before.get('tests', []) if unit_before else []
@@ -775,7 +776,7 @@ def main():
             return [label, metric(count_in), metric(count_out), delta(count_in, count_out), assessment]
 
         count_rows = [
-            count_row('Catalog entries', len(coverage['features']) if coverage.get('features') is not None else None, catalog_after, '67 catalog rows; 66 included + 1 excluded (WebSDR/KiwiSDR)'),
+            count_row('Catalog entries', len(coverage['features']) if coverage.get('features') is not None else None, catalog_after, '67 input rows → 66 approved + 1 excluded (WebSDR/KiwiSDR)'),
             count_row('Source narrative bytes', coverage.get('first_pass_bytes'), source_after, 'First-pass narratives → deep sources + four integration appendices'),
             count_row('Feature sections', counts.get('before_features'), features_after, '66 user features; CW remains one feature'),
             count_row('HTML bytes', counts.get('before_html_bytes'), artifact.get('size'), 'Self-contained hierarchical guide'),
@@ -812,7 +813,7 @@ def main():
             ('Current errors', json.dumps(v.errors, ensure_ascii=False)),
             ('Previous failed runs', json.dumps(previous_failures, ensure_ascii=False)),
             ('Attempts / retries', f'{attempts} / {retries} for this exact report path'),
-            ('Wall durations', f'Current wall={wall:.6f} s; outer through report={outer_wall:.6f} s; report stage={report_seconds:.6f} s'),
+            ('Wall durations', f'Current wall={wall:.6f} s; outer through report={outer_wall:.6f} s; last report stage={report_duration}'),
             ('Unit test wall', f"{unit['wall_seconds']:.6f} s" if isinstance(unit.get('wall_seconds'), (int, float)) else 'n/a'),
             ('Skips', 'Application build, deployment, runtime/end-to-end tests, database and live-environment checks: n/a for documentation-only work'),
             ('Tables affected', 'n/a — documentation-only'),
@@ -822,7 +823,7 @@ def main():
         ]
         css = ':root{color-scheme:light}body{margin:0;background:#f8fafc;color:#172033;font:14px/1.45 Arial,Helvetica,sans-serif}main{max-width:1500px;margin:0 auto;padding:24px}h1,h2,h3{color:#075985}table{border-collapse:collapse;width:100%;margin:8px 0 16px}th,td{border:1px solid #cbd5e1;padding:6px;text-align:left;vertical-align:top}th{background:#e2e8f0}.pass{color:#166534;font-weight:bold}.fail{color:#b91c1c;font-weight:bold}td{overflow-wrap:anywhere}.meta{color:#475569}'
         out = ['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SDR++ Brown hierarchical guide validation report</title><style>' + css + '</style></head><body><main>']
-        out.append('<h1>SDR++ Brown hierarchical guide validation report</h1><p class="meta">' + esc(status) + ' · validation wall ' + f'{wall:.6f}' + ' s · report stage ' + f'{report_seconds:.6f}' + ' s · attempts ' + str(attempts) + ' · retries ' + str(retries) + '</p>')
+        out.append('<h1>SDR++ Brown hierarchical guide validation report</h1><p class="meta">' + esc(status) + ' · validation wall ' + f'{wall:.6f}' + ' s · last report stage ' + report_duration + ' · attempts ' + str(attempts) + ' · retries ' + str(retries) + '</p>')
         metadata = [
             ('Repository', str(args.repo)), ('Branch', branch), ('HEAD', head or 'n/a'), ('Remote branch tip', scope.get('remote') or 'n/a'), ('Report', str(report_result.get('written') or args.report)),
             ('Final HTML', str(index)), ('Plain text', str(plain)), ('Generated UTC', datetime.now(timezone.utc).isoformat()),
@@ -842,9 +843,9 @@ def main():
 
     def emit_report(name):
         def operation():
-            stage_started = time.monotonic()
             try:
-                elapsed = round(time.monotonic() - stage_started, 6)
+                report_durations = [item['duration_seconds'] for item in v.stages if item['name'].startswith('report')]
+                elapsed = report_durations[-1] if report_durations else None
                 wall = round(time.monotonic() - started, 6)
                 document = render_report(report_seconds=elapsed, outer_wall=wall, current_wall=wall)
                 problems = self_containment_errors(document) + markup_errors(document)
