@@ -3798,7 +3798,7 @@ struct from_json_fn
 /// http://www.open-std.org/jtc1/sc22/wg21/docs/papers/2015/n4381.html
 namespace
 {
-constexpr const auto& from_json = detail::static_const<detail::from_json_fn>::value;
+static constexpr detail::from_json_fn from_json{};
 } // namespace
 } // namespace nlohmann
 
@@ -4358,7 +4358,7 @@ struct to_json_fn
 /// namespace to hold default `to_json` function
 namespace
 {
-constexpr const auto& to_json = detail::static_const<detail::to_json_fn>::value;
+static constexpr detail::to_json_fn to_json{};
 } // namespace
 } // namespace nlohmann
 

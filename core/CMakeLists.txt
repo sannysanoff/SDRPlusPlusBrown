@@ -16,6 +16,42 @@ file(GLOB_RECURSE SRC "src/*.cpp" "src/*.c"
         )
 list(FILTER SRC EXCLUDE REGEX "sdrpp_ft8_mshv_main.cpp" )
 
+# Platform service backends: one implementation per service, chosen here so the
+# callers contain no build-mode branches. core/platform is outside the src glob.
+if (SDRPP_SHLIBS_FTLC)
+    set(PLATFORM_SRC
+        "platform/preinit_shlibs.cpp"
+        "platform/aac_encode_shlibs.cpp"
+        "platform/https_transact_shlibs.cpp"
+        "platform/coreaudio_period_watch_plain.cpp"
+    )
+else ()
+    set(PLATFORM_SRC
+        "platform/preinit_plain.cpp"
+        "platform/aac_encode_plain.cpp"
+        "platform/https_transact_plain.cpp"
+        "platform/coreaudio_period_watch_plain.cpp"
+        "platform/volk_dot_batch_local.cpp"
+    )
+    if (APPLE)
+        list(REMOVE_ITEM PLATFORM_SRC
+            "platform/aac_encode_plain.cpp"
+            "platform/https_transact_plain.cpp"
+            "platform/coreaudio_period_watch_plain.cpp"
+        )
+        list(APPEND PLATFORM_SRC
+            "platform/aac_encode_macos.cpp"
+            "platform/https_transact_macos.cpp"
+            "platform/coreaudio_period_watch_macos.cpp"
+        )
+    endif ()
+endif ()
+set(SRC ${SRC} ${PLATFORM_SRC})
+
+# Link inputs collected here; linked once at the end for non-ftlc builds.
+set(CORE_LIB_DIRS "")
+set(CORE_LIBS "")
+
 
 add_definitions(-DSDRPP_IS_CORE)
 add_definitions(-DFLOG_ANDROID_TAG="SDR++")
@@ -58,15 +94,29 @@ if(BUILD_TESTS)
     set(SRC ${SRC} ../tests/test_utils.cpp)
 endif ()
 
-# Add code to dyn lib
-add_library(sdrpp_core SHARED ${SRC} ${BACKEND_SRC})
+# Add code to dyn lib (static archive in the shlibs host build)
+if (SDRPP_SHLIBS_HOST)
+    add_library(sdrpp_core STATIC ${SRC} ${BACKEND_SRC} ${SDRPP_SHLIBS_CLIENT_SOURCES})
+    if (SDRPP_SHLIBS_FTLC)
+        target_include_directories(sdrpp_core BEFORE PUBLIC ${SDRPP_SHLIBS_CLIENT_INCLUDE})
+    else ()
+        target_include_directories(sdrpp_core PUBLIC ${SDRPP_SHLIBS_CLIENT_INCLUDE})
+    endif ()
+    target_include_directories(sdrpp_core PRIVATE ${SDRPP_SHLIBS_C_INCLUDE})
+    target_compile_options(sdrpp_core PRIVATE ${SDRPP_SHLIBS_EXTRA_DEFINES})
+else ()
+    add_library(sdrpp_core SHARED ${SRC} ${BACKEND_SRC})
+endif ()
 
 if(APPLE)
-    target_link_libraries(sdrpp_core PUBLIC "-framework CoreFoundation")
-    target_link_libraries(sdrpp_core PUBLIC "-framework Accelerate")
-    target_link_libraries(sdrpp_core PUBLIC "-framework Security")
-    target_link_libraries(sdrpp_core PUBLIC "-framework CFNetwork")
-    target_link_libraries(sdrpp_core PUBLIC "-framework AudioToolbox")
+    list(APPEND CORE_LIBS
+        "-framework CoreFoundation"
+        "-framework Accelerate"
+        "-framework Security"
+        "-framework CFNetwork"
+        "-framework AudioToolbox"
+        "-framework CoreAudio"
+    )
 endif()
 
 
@@ -94,8 +144,8 @@ if (OPT_BACKEND_GLFW)
         pkg_check_modules(GLFW3 REQUIRED glfw3)
 
         target_include_directories(sdrpp_core PUBLIC ${GLFW3_INCLUDE_DIRS})
-        target_link_directories(sdrpp_core PUBLIC ${GLFW3_LIBRARY_DIRS})
-        target_link_libraries(sdrpp_core PUBLIC ${GLFW3_LIBRARIES})
+        list(APPEND CORE_LIB_DIRS ${GLFW3_LIBRARY_DIRS})
+        list(APPEND CORE_LIBS ${GLFW3_LIBRARIES})
     endif()
 endif (OPT_BACKEND_GLFW)
 if (OPT_BACKEND_ANDROID)
@@ -106,7 +156,11 @@ endif (OPT_BACKEND_ANDROID)
 # Link to libcorrect
 if (USE_INTERNAL_LIBCORRECT)
     target_include_directories(sdrpp_core PUBLIC "libcorrect/include")
-    target_link_libraries(sdrpp_core PUBLIC correct_static)
+    set(CORRECT_TARGET_LIBS correct_static)
+    if (SDRPP_SHLIBS_FTLC)
+        set(CORRECT_TARGET_LIBS correct-reed-solomon correct-convolutional)
+    endif ()
+    target_link_libraries(sdrpp_core PUBLIC ${CORRECT_TARGET_LIBS})
 endif (USE_INTERNAL_LIBCORRECT)
 
 if (OPT_OVERRIDE_STD_FILESYSTEM)
@@ -192,7 +246,7 @@ else()
         ${LIBZSTD_INCLUDE_DIRS}
     )
 
-    target_link_directories(sdrpp_core PUBLIC
+    list(APPEND CORE_LIB_DIRS
         ${OPENGL_LIBRARY_DIRS}
         ${FFTW3_LIBRARY_DIRS}
         ${FFTW3F_LIBRARY_DIRS}
@@ -201,7 +255,7 @@ else()
         ${LIBZSTD_LIBRARY_DIRS}
     )
 
-    target_link_libraries(sdrpp_core PUBLIC
+    list(APPEND CORE_LIBS
         ${OPENGL_LIBRARIES}
         ${FFTW3_LIBRARIES}
         ${FFTW3F_LIBRARIES}
@@ -210,19 +264,24 @@ else()
         ${LIBZSTD_LIBRARIES}
     )
 
-
-
     if (NOT USE_INTERNAL_LIBCORRECT)
         pkg_check_modules(CORRECT REQUIRED libcorrect)
         target_include_directories(sdrpp_core PUBLIC ${CORRECT_INCLUDE_DIRS})
-        target_link_directories(sdrpp_core PUBLIC ${CORRECT_LIBRARY_DIRS})
-        target_link_libraries(sdrpp_core PUBLIC ${CORRECT_LIBRARIES})
+        list(APPEND CORE_LIB_DIRS ${CORRECT_LIBRARY_DIRS})
+        list(APPEND CORE_LIBS ${CORRECT_LIBRARIES})
     endif (NOT USE_INTERNAL_LIBCORRECT)
 
     if (${CMAKE_SYSTEM_NAME} MATCHES "Linux")
-        target_link_libraries(sdrpp_core PUBLIC stdc++fs)
+        list(APPEND CORE_LIBS stdc++fs)
     endif ()
 
+endif ()
+
+# The ftlc build serves every non-system library over the shlibs channel, so it
+# links none of the collected system libraries.
+if (NOT SDRPP_SHLIBS_FTLC)
+    target_link_directories(sdrpp_core PUBLIC ${CORE_LIB_DIRS})
+    target_link_libraries(sdrpp_core PUBLIC ${CORE_LIBS})
 endif ()
 
 set(CORE_FILES ${RUNTIME_OUTPUT_DIRECTORY} PARENT_SCOPE)
@@ -231,4 +290,6 @@ set(CORE_FILES ${RUNTIME_OUTPUT_DIRECTORY} PARENT_SCOPE)
 # cmake .. "-DCMAKE_TOOLCHAIN_FILE=C:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake"
 
 # Install directives
-install(TARGETS sdrpp_core DESTINATION lib)
+if (NOT SDRPP_SHLIBS_HOST)
+    install(TARGETS sdrpp_core DESTINATION lib)
+endif ()

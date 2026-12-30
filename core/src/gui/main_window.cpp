@@ -124,22 +124,8 @@ void MainWindow::init() {
 
     flog::info("Loading modules");
 
-    // Load modules from /module directory
-    if (std::filesystem::is_directory(modulesDir)) {
-        for (const auto& file : std::filesystem::directory_iterator(modulesDir)) {
-            std::string path = file.path().generic_string();
-            if (file.path().extension().generic_string() != SDRPP_MOD_EXTENTSION) {
-                continue;
-            }
-            if (!file.is_regular_file()) { continue; }
-            flog::info("Loading {0}", path);
-            LoadingScreen::show("Loading " + file.path().filename().string());
-            core::moduleManager.loadModule(path);
-        }
-    }
-    else {
-        flog::warn("Module directory {0} does not exist, not loading modules from directory", modulesDir);
-    }
+    auto showLoading = [](const std::string& name) { LoadingScreen::show("Loading " + name); };
+    core::moduleManager.loadModulesFromDirectory(modulesDir, showLoading);
 
     // Read module config
     core::configManager.acquire();
@@ -147,17 +133,7 @@ void MainWindow::init() {
     auto modList = core::configManager.conf["moduleInstances"].items();
     core::configManager.release();
 
-    // Load additional modules specified through config
-    for (auto const& path : modules) {
-#ifndef __ANDROID__
-        std::string apath = std::filesystem::absolute(path).string();
-        flog::info("Loading {0}", apath);
-        LoadingScreen::show("Loading " + std::filesystem::path(path).filename().string());
-        core::moduleManager.loadModule(apath);
-#else
-        core::moduleManager.loadModule(path);
-#endif
-    }
+    core::moduleManager.loadModulesFromConfig(modules, showLoading);
 
     // Create module instances
     usleep(100000);

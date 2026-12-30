@@ -1,6 +1,7 @@
 #pragma once
 #include <core.h>
 #include <atomic>
+#include <deque>
 #include <vector>
 #include <mutex>
 #include <gui/widgets/bandplan.h>
@@ -337,6 +338,19 @@ namespace ImGui {
         int currentFFTLine = 0;
         int fftLines = 0;
         std::atomic<uint64_t> fftCount{ 0 };
+
+        // Rows produced by the FFT thread are queued here and applied to the
+        // visible spectrum/waterfall from draw() at the configured fftRate.
+        // This keeps display timing smooth even when DSP input arrives in big
+        // chunks (which makes the FFT produce several rows back to back).
+        std::deque<std::vector<float>> pendingFFTs;
+        std::mutex pendingFFTMtx;
+        float* lastFFTBuffer = nullptr;
+        uint64_t presentedFFTCount = 0;
+        double nextFFTPresentMs = 0.0;
+
+        void presentPendingFFTs();
+        void applyFFTRow(float* row);
 
         uint32_t* waterfallFb;
         float* tempDataForUpdateWaterfallFb;

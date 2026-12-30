@@ -1,31 +1,20 @@
-#pragma once
+// CoreAudio implementation of CoreAudioPeriodWatch: watches the HAL device's
+// buffer frame size with a property listener block.
+#include <platform/coreaudio_period_watch.h>
 
+#include <Block.h>
 #include <atomic>
 #include <string>
-
-#ifdef __APPLE__
-#include <Block.h>
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
-#include <dispatch/dispatch.h>
 #include <cstring>
+#include <dispatch/dispatch.h>
 #include <vector>
-#endif
 
-// RtAudio's CoreAudio backend caches stream_.bufferSize at openStream() time
-// and passes that stale frame count to the user callback even if another client
-// changes kAudioDevicePropertyBufferFrameSize on the shared HAL device, while
-// only copying mDataByteSize bytes to CoreAudio (dropping the remaining frames).
-// Watch the HAL device's actual buffer frame size so the callback consumes the
-// exact number of frames CoreAudio will actually play.
-class CoreAudioPeriodWatch {
-public:
-    ~CoreAudioPeriodWatch() { stop(); }
-
+struct CoreAudioPeriodWatch::Impl {
     void start(const std::string& rtDeviceName, bool isDefaultOutput, unsigned int negotiatedFrames) {
         stop();
         currentFrames.store(negotiatedFrames, std::memory_order_relaxed);
-#ifdef __APPLE__
         deviceId = findCoreAudioDevice(rtDeviceName, isDefaultOutput);
         if (deviceId == kAudioObjectUnknown) { return; }
 
@@ -64,14 +53,9 @@ public:
             return;
         }
         listening = true;
-#else
-        (void)rtDeviceName;
-        (void)isDefaultOutput;
-#endif
     }
 
     void stop() {
-#ifdef __APPLE__
         if (listening && deviceId != kAudioObjectUnknown && queue && listener) {
             AudioObjectPropertyAddress addr = {
                 kAudioDevicePropertyBufferFrameSize,
@@ -92,16 +76,9 @@ public:
             queue = nullptr;
         }
         deviceId = kAudioObjectUnknown;
-#endif
         currentFrames.store(0, std::memory_order_relaxed);
     }
 
-    unsigned int frames() const {
-        return currentFrames.load(std::memory_order_relaxed);
-    }
-
-private:
-#ifdef __APPLE__
     static std::string cfStringToStd(CFStringRef ref) {
         if (!ref) { return {}; }
         CFIndex len = CFStringGetLength(ref);
@@ -179,6 +156,24 @@ private:
     dispatch_queue_t queue = nullptr;
     AudioObjectPropertyListenerBlock listener = nullptr;
     bool listening = false;
-#endif
     std::atomic<unsigned int> currentFrames{0};
 };
+
+CoreAudioPeriodWatch::CoreAudioPeriodWatch() : impl(new Impl()) {}
+
+CoreAudioPeriodWatch::~CoreAudioPeriodWatch() {
+    stop();
+    delete impl;
+}
+
+void CoreAudioPeriodWatch::start(const std::string& rtDeviceName, bool isDefaultOutput, unsigned int negotiatedFrames) {
+    impl->start(rtDeviceName, isDefaultOutput, negotiatedFrames);
+}
+
+void CoreAudioPeriodWatch::stop() {
+    impl->stop();
+}
+
+unsigned int CoreAudioPeriodWatch::frames() const {
+    return impl->currentFrames.load(std::memory_order_relaxed);
+}

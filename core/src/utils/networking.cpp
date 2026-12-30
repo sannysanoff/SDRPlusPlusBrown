@@ -20,7 +20,7 @@ namespace net {
     extern bool winsock_init = false;
 #endif
 
-    ConnClass::ConnClass(Socket sock, struct sockaddr_in raddr, bool udp) {
+    ConnClass::ConnClass(RawSocket sock, struct sockaddr_in raddr, bool udp) {
         _sock = sock;
         _udp = udp;
         remoteAddr = raddr;
@@ -244,7 +244,7 @@ namespace net {
     }
 
 
-    ListenerClass::ListenerClass(Socket listenSock) {
+    ListenerClass::ListenerClass(RawSocket listenSock) {
         sock = listenSock;
         listening = true;
         acceptWorkerThread = std::thread(&ListenerClass::worker, this);
@@ -257,7 +257,7 @@ namespace net {
     Conn ListenerClass::accept() {
         if (!listening) { return NULL; }
         std::lock_guard lck(acceptMtx);
-        Socket _sock;
+        RawSocket _sock;
 
         // Accept socket
         _sock = ::accept(sock, NULL, NULL);
@@ -353,7 +353,7 @@ namespace net {
 
 
     Conn connect(std::string host, uint16_t port) {
-        Socket sock;
+        RawSocket sock;
 
 #ifdef _WIN32
         // Initialize WinSock2
@@ -401,7 +401,7 @@ namespace net {
     }
 
     Listener listen(std::string host, uint16_t port) {
-        Socket listenSock;
+        RawSocket listenSock;
 
 #ifdef _WIN32
         // Initialize WinSock2
@@ -467,7 +467,7 @@ namespace net {
     }
 
     Conn openUDP(std::string host, uint16_t port, std::string remoteHost, uint16_t remotePort, bool bindSocket) {
-        Socket sock;
+        RawSocket sock;
 
 #ifdef _WIN32
         // Initialize WinSock2

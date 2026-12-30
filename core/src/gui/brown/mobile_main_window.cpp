@@ -1221,7 +1221,7 @@ struct QSOAudioRecorder {
             // qso started / ended
             if (qsoAudioRecordingBuffer.size() > SECONDS_ADVANCE * trxAudioSampleRate) {
                 // leave only SECONDS_ADVANCE seconds on qso start
-                qsoAudioRecordingBuffer.erase(qsoAudioRecordingBuffer.begin(), qsoAudioRecordingBuffer.begin() + qsoAudioRecordingBuffer.size() - (SECONDS_ADVANCE * trxAudioSampleRate));
+                qsoAudioRecordingBuffer.erase(qsoAudioRecordingBuffer.begin(), qsoAudioRecordingBuffer.begin() + (ptrdiff_t)(qsoAudioRecordingBuffer.size() - (SECONDS_ADVANCE * trxAudioSampleRate)));
             }
         }
         recordRadio = !txButton;
@@ -1234,7 +1234,7 @@ struct QSOAudioRecorder {
             qsoAudioRecordingBuffer.insert(qsoAudioRecordingBuffer.end(), pStereo, pStereo + i);
             if (qsoAudioRecordingBuffer.size() > MAX_SECONDS_SIZE * trxAudioSampleRate) {
                 // remove 5 seconds
-                qsoAudioRecordingBuffer.erase(qsoAudioRecordingBuffer.begin(), qsoAudioRecordingBuffer.begin() + (5 * trxAudioSampleRate));
+                qsoAudioRecordingBuffer.erase(qsoAudioRecordingBuffer.begin(), qsoAudioRecordingBuffer.begin() + (ptrdiff_t)(5 * trxAudioSampleRate));
             }
         }
     }
@@ -1245,7 +1245,7 @@ struct QSOAudioRecorder {
             qsoAudioRecordingBuffer.insert(qsoAudioRecordingBuffer.end(), pStereo, pStereo + i);
             if (qsoAudioRecordingBuffer.size() > MAX_SECONDS_SIZE * trxAudioSampleRate) {
                 // remove 5 seconds
-                qsoAudioRecordingBuffer.erase(qsoAudioRecordingBuffer.begin(), qsoAudioRecordingBuffer.begin() + (5 * trxAudioSampleRate));
+                qsoAudioRecordingBuffer.erase(qsoAudioRecordingBuffer.begin(), qsoAudioRecordingBuffer.begin() + (ptrdiff_t)(5 * trxAudioSampleRate));
             }
         }
     }

@@ -1,6 +1,7 @@
 #include "iq_frontend.h"
 #include "../dsp/window/blackman.h"
 #include "../dsp/window/nuttall.h"
+#include "../dsp/stream.h"
 #include <utils/flog.h>
 #include <gui/gui.h>
 #include <core.h>
@@ -30,6 +31,7 @@ void IQFrontEnd::init(dsp::stream<dsp::complex_t>* in, double sampleRate, bool b
 
     inBuf.init(in);
     inBuf.bypass = !buffering;
+    updateInputChunk();
 
     decim.init(NULL, _decimRatio);
     dcBlock.init(NULL, genDCBlockRate(effectiveSr));
@@ -97,6 +99,7 @@ void IQFrontEnd::setSampleRate(double sampleRate) {
     // Update the samplerate
     _sampleRate = sampleRate;
     effectiveSr = _sampleRate / _decimRatio;
+    updateInputChunk();
     onEffectiveSampleRateChange.emit(effectiveSr);
     dcBlock.setRate(genDCBlockRate(effectiveSr));
     detectorPreprocessor.setSampleRate(effectiveSr);
@@ -218,6 +221,18 @@ void IQFrontEnd::setFFTWindow(FFTWindow fftWindow) {
 
 void IQFrontEnd::flushInputBuffer() {
     inBuf.flush();
+}
+
+void IQFrontEnd::updateInputChunk() {
+    // Coalesce micro-blocks from the source into 1/60 s chunks before the
+    // DSP chain. Every downstream processor then gets a large count, so
+    // per-block library calls (VOLK, etc.) happen far less often, while the
+    // waterfall/FFT can still advance at 60 fps.
+    const double chunkSamples = _sampleRate / 60.0;
+    int n = (int)chunkSamples;
+    if (n < 1) { n = 1; }
+    if (n > STREAM_BUFFER_SIZE) { n = STREAM_BUFFER_SIZE; }
+    inBuf.setTargetSamples(n);
 }
 
 void IQFrontEnd::start() {

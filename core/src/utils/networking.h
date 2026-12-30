@@ -29,9 +29,9 @@
 
 namespace net {
 #ifdef _WIN32
-    typedef SOCKET Socket;
+    typedef SOCKET RawSocket;
 #else
-    typedef int Socket;
+    typedef int RawSocket;
 #endif
 
     struct ConnReadEntry {
@@ -49,7 +49,7 @@ namespace net {
 
     class ConnClass {
     public:
-        ConnClass(Socket sock, struct sockaddr_in raddr = {}, bool udp = false);
+        ConnClass(RawSocket sock, struct sockaddr_in raddr = {}, bool udp = false);
         ~ConnClass();
 
         void close();
@@ -83,7 +83,7 @@ namespace net {
         std::thread readWorkerThread;
         std::thread writeWorkerThread;
 
-        Socket _sock;
+        RawSocket _sock;
         bool _udp;
         struct sockaddr_in remoteAddr;
     };
@@ -97,7 +97,7 @@ namespace net {
 
     class ListenerClass {
     public:
-        ListenerClass(Socket listenSock);
+        ListenerClass(RawSocket listenSock);
         ~ListenerClass();
 
         Conn accept();
@@ -118,7 +118,7 @@ namespace net {
         std::vector<ListenerAcceptEntry> acceptQueue;
         std::thread acceptWorkerThread;
 
-        Socket sock;
+        RawSocket sock;
     };
 
     typedef std::unique_ptr<ListenerClass> Listener;

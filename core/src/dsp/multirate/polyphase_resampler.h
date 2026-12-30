@@ -2,6 +2,7 @@
 #include "../processor.h"
 #include "../taps/tap.h"
 #include "polyphase_bank.h"
+#include <dsp/volk_dot_batch.h>
 
 namespace dsp::multirate {
     template<class T>
@@ -72,25 +73,28 @@ namespace dsp::multirate {
             // Copy input to buffer
             memcpy(bufStart, in, count * sizeof(T));
 
-            while (offset < count) {
-                // Do convolution
-                if constexpr (std::is_same_v<T, float>) {
-                    volk_32f_x2_dot_prod_32f(&out[outCount++], &buffer[offset], phases.phases[phase], phases.tapsPerPhase);
+            {
+                unsigned int pTmp = (unsigned int)phase;
+                int oTmp = offset;
+                unsigned int n = 0;
+                while (oTmp < count) {
+                    pTmp += _decim;
+                    oTmp += pTmp / _interp;
+                    pTmp %= _interp;
+                    n++;
                 }
-                if constexpr (std::is_same_v<T, complex_t> || std::is_same_v<T, stereo_t>) {
-                    volk_32fc_32f_dot_prod_32fc((lv_32fc_t*)&out[outCount++], (lv_32fc_t*)&buffer[offset], phases.phases[phase], phases.tapsPerPhase);
+                if (n) {
+                    if constexpr (std::is_same_v<T, float>) {
+                        volk_32f_x2_phase_dot_batch(out, buffer, phases.tapsPerPhase, phases.phases, _interp, _decim, phase, offset, n, count);
+                    }
+                    if constexpr (std::is_same_v<T, complex_t> || std::is_same_v<T, stereo_t>) {
+                        volk_32fc_32f_phase_dot_batch(out, buffer, phases.tapsPerPhase, phases.phases, _interp, _decim, phase, offset, n, count);
+                    }
                 }
-
-                // Increment phase
-                phase += _decim;
-
-                // Branchless phase advance if phase wrap arround occurs
-                offset += phase / _interp;
-
-                // Wrap around if needed
-                phase = phase % _interp;
+                outCount = (int)n;
+                phase = pTmp;
+                offset = oTmp - count;
             }
-            offset -= count;
 
             // Move delay
             memmove(buffer, &buffer[count], (phases.tapsPerPhase - 1) * sizeof(T));

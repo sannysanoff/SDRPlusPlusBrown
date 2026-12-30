@@ -46,6 +46,11 @@ namespace dsp::buffer {
         void flush() {
             std::unique_lock lck(bufMtx);
             readCur = writeCur;
+            accCount = 0;
+        }
+
+        void setTargetSamples(int count) {
+            targetSamples.store(count, std::memory_order_relaxed);
         }
 
         int run() {
@@ -54,21 +59,74 @@ namespace dsp::buffer {
             if (count < 0) { return -1; }
 
             if (bypass) {
-                memcpy(out.writeBuf, _in->readBuf, count * sizeof(T));
+                int target = targetSamples.load(std::memory_order_relaxed);
+                if (target <= 0) {
+                    memcpy(out.writeBuf, _in->readBuf, count * sizeof(T));
+                    _in->flush();
+                    if (!out.swap(count)) { return -1; }
+                    return count;
+                }
+                const T* src = _in->readBuf;
+                int remaining = count;
+                while (remaining > 0) {
+                    int emit = 0;
+                    {
+                        std::lock_guard<std::mutex> lck(bufMtx);
+                        int space = target - accCount;
+                        if (space <= 0) { space = target; }
+                        int take = (remaining < space) ? remaining : space;
+                        memcpy(out.writeBuf + accCount, src, take * sizeof(T));
+                        accCount += take;
+                        src += take;
+                        remaining -= take;
+                        if (accCount >= target) {
+                            emit = accCount;
+                            accCount = 0;
+                        }
+                    }
+                    if (emit) {
+                        if (!out.swap(emit)) { _in->flush(); return -1; }
+                    }
+                }
                 _in->flush();
-                if (!out.swap(count)) { return -1; }
                 return count;
             }
 
             // Push it on the ring buffer
             {
                 std::lock_guard<std::mutex> lck(bufMtx);
-                memcpy(buffers[writeCur], _in->readBuf, count * sizeof(T));
-                sizes[writeCur] = count;
-                writeCur++;
-                writeCur = ((writeCur) % TEST_BUFFER_SIZE);
+                const T* src = _in->readBuf;
+                int remaining = count;
+                int target = targetSamples.load(std::memory_order_relaxed);
+                if (target <= 0) {
+                    memcpy(buffers[writeCur], src, count * sizeof(T));
+                    sizes[writeCur] = count;
+                    writeCur++;
+                    writeCur = ((writeCur) % TEST_BUFFER_SIZE);
+                    cnd.notify_all();
+                }
+                else {
+                    // Coalesce small source blocks into full-size chunks so
+                    // downstream processors run (and issue their library
+                    // calls) far less often.
+                    while (remaining > 0) {
+                        int space = target - accCount;
+                        if (space <= 0) { space = target; }
+                        int take = (remaining < space) ? remaining : space;
+                        memcpy(buffers[writeCur] + accCount, src, take * sizeof(T));
+                        accCount += take;
+                        src += take;
+                        remaining -= take;
+                        if (accCount >= target) {
+                            sizes[writeCur] = accCount;
+                            writeCur++;
+                            writeCur = ((writeCur) % TEST_BUFFER_SIZE);
+                            accCount = 0;
+                            cnd.notify_all();
+                        }
+                    }
+                }
             }
-            cnd.notify_all();
             _in->flush();
             return count;
         }
@@ -127,6 +185,8 @@ namespace dsp::buffer {
         std::condition_variable cnd;
         T* buffers[TEST_BUFFER_SIZE];
         int sizes[TEST_BUFFER_SIZE];
+        int accCount = 0;
+        std::atomic<int> targetSamples{0};
 
         bool stopWorker = false;
     };

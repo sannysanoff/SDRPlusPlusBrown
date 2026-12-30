@@ -125,7 +125,7 @@ namespace dsp::buffer {
                                 flog::info("prebuffer: dropping excess: {} -> {}", (int)buffer.size(), (int)maxAllow);
                             }
                             auto drop = buffer.size() - maxAllow;
-                            buffer.erase(buffer.begin(), buffer.begin() + drop);
+                            buffer.erase(buffer.begin(), buffer.begin() + (ptrdiff_t)drop);
                         }
                     }
                     bufferLock.unlock();

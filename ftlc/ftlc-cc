@@ -1,0 +1,40 @@
+#!/bin/bash
+# clang-style driver that forwards compilation to ftlc.
+# Drops flags whose effect is either built into ftlc (libc/libc++/POSIX link)
+# or meaningless for it (SDKs, architecture, shared-library options).
+out=()
+passthrough_arg=0
+for a in "$@"; do
+    if [ $passthrough_arg = 1 ]; then
+        passthrough_arg=0
+        continue
+    fi
+    case "$a" in
+        -arch|-isysroot|-mmacosx-version-min|-mllvm|-Xclang|-target|--target|-install_name|-compatibility_version|-current_version)
+            passthrough_arg=1 ;;
+        -arch=*|-isysroot=*|-mmacosx-version-min=*|-target=*|--target=*|-stdlib=*|-fPIC|-fpic|-fno-PIC|-fno-pic|\
+        -fno-elide-constructors|-fno-inline-functions|-fno-omit-frame-pointer|-fno-optimize-sibling-calls|\
+        -fkeep-static-consts|-fvisibility=*|-fvisibility-inlines-hidden|-fcolor-diagnostics|-fansi-escape-codes|\
+        -fno-strict-aliasing|-fstrict-aliasing|-fstack-protector*|-fstack-clash-protection|-funwind-tables|\
+        -fasynchronous-unwind-tables|-fno-builtin|-fno-common|-fdata-sections|-ffunction-sections|\
+        -Qunused-arguments|-Wno-*|-Werror=*|-Wno-error=*|-W*) ;;
+        -Wl,*|-Xlinker)
+            if [ "$a" = "-Xlinker" ]; then passthrough_arg=1; fi ;;
+        -dynamiclib|-shared|-bundle|-M|-MM|-MG|-MP|-MF|-MT|-MQ)
+            if [ "$a" = "-MF" ] || [ "$a" = "-MT" ] || [ "$a" = "-MQ" ]; then
+                # dependency output flags: drop flag and its arg
+                passthrough_arg=1
+            fi ;;
+        -fapple-kext|-fmodules|-fmodules-*|-fno-exceptions|-fexceptions)
+            ;;
+        -stdlib=libstdc++|-nostdlib++|-static-libstdc++|-static-libgcc)
+            ;;
+        *)
+            out+=("$a") ;;
+    esac
+done
+if [ ${#out[@]} = 0 ]; then
+    echo "ftlc-cc: no arguments passed through" >&2
+    exit 1
+fi
+exec ftlc "${out[@]}"

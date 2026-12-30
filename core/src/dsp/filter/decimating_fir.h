@@ -48,18 +48,19 @@ namespace dsp::filter {
 
             // Do convolution
             int outCount = 0;
-            for (; offset < count; offset += _decimation) {
+            if (offset < count) {
+                outCount = (count - 1 - offset) / _decimation + 1;
                 if constexpr (std::is_same_v<D, float> && std::is_same_v<T, float>) {
-                    volk_32f_x2_dot_prod_32f(&out[outCount++], &base_type::buffer[offset], base_type::_taps.taps, base_type::_taps.size);
+                    volk_32f_x2_dot_prod_batch(out, sizeof(float), &base_type::buffer[offset], (unsigned int)(_decimation * sizeof(D)), base_type::_taps.taps, base_type::_taps.size, outCount);
                 }
                 if constexpr ((std::is_same_v<D, complex_t> || std::is_same_v<D, stereo_t>) && std::is_same_v<T, float>) {
-                    volk_32fc_32f_dot_prod_32fc((lv_32fc_t*)&out[outCount++], (lv_32fc_t*)&base_type::buffer[offset], base_type::_taps.taps, base_type::_taps.size);
+                    volk_32fc_32f_dot_prod_batch(out, sizeof(D), &base_type::buffer[offset], (unsigned int)(_decimation * sizeof(D)), base_type::_taps.taps, base_type::_taps.size, outCount);
                 }
                 if constexpr ((std::is_same_v<D, complex_t> || std::is_same_v<D, stereo_t>) && std::is_same_v<T, complex_t>) {
-                    volk_32fc_x2_dot_prod_32fc((lv_32fc_t*)&out[outCount++], (lv_32fc_t*)&base_type::buffer[offset], (lv_32fc_t*)base_type::_taps.taps, base_type::_taps.size);
+                    volk_32fc_x2_dot_prod_batch(out, sizeof(D), &base_type::buffer[offset], (unsigned int)(_decimation * sizeof(D)), base_type::_taps.taps, base_type::_taps.size, outCount);
                 }
             }
-            offset -= count;
+            offset = offset + outCount * _decimation - count;
 
             // Move unused data
             memmove(base_type::buffer, &base_type::buffer[count], (base_type::_taps.size - 1) * sizeof(D));

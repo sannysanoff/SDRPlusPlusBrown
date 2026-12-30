@@ -29,7 +29,7 @@ namespace displaymenu {
     std::string colorMapNamesTxt = "";
     std::string colorMapAuthor = "";
     int selectedWindow = 0;
-    int fftRate = 20;
+    int fftRate = 60;
     int uiScaleId = 0;
     int transcieverLayoutId = 0;
     bool restartRequired = false;

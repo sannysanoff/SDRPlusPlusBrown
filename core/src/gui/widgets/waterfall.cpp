@@ -16,6 +16,15 @@
 #include "utils/strings.h"
 #include <gui/menus/display.h>
 
+static bool wfTraceEnabled() {
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char* s = getenv("SDRPP_WATERFALL_TRACE");
+        enabled = (s && *s) ? 1 : 0;
+    }
+    return enabled != 0;
+}
+
 #define MEASURE_LOCK_GUARD(mtx)                                       \
     auto t0 = currentTimeMillis();                                    \
     std::lock_guard lck(mtx);                                         \
@@ -1089,6 +1098,11 @@ namespace ImGui {
 
         if (waterfallVisible) {
             // Raw FFT resize
+            {
+                std::lock_guard<std::mutex> lk(pendingFFTMtx);
+                pendingFFTs.clear();
+            }
+            lastFFTBuffer = nullptr;
             fftLines = std::min<int>(fftLines, waterfallHeight) - 1;
             if (rawFFTs != NULL) {
                 if (currentFFTLine != 0) {
@@ -1218,9 +1232,29 @@ namespace ImGui {
 
         updateAllVFOs(true);
 
+        presentPendingFFTs();
         drawFFT();
         if (waterfallVisible) {
             drawWaterfall();
+            if (wfTraceEnabled()) {
+                static uint64_t lastCount = 0;
+                static long long lastTime = 0;
+                uint64_t count = presentedFFTCount;
+                if (count != lastCount) {
+                    long long now = currentTimeMillis();
+                    size_t qsize;
+                    {
+                        std::lock_guard<std::mutex> lk(pendingFFTMtx);
+                        qsize = pendingFFTs.size();
+                    }
+                    fprintf(stderr, "[wf] draw t=%lld y=%d count=%llu rows=%llu dt=%lld q=%zu\n",
+                            now, waterfallFbHeadRowIndex, (unsigned long long)count,
+                            (unsigned long long)(count - lastCount), now - lastTime, qsize);
+                    fflush(stderr);
+                    lastCount = count;
+                    lastTime = now;
+                }
+            }
         }
         drawVFOs();
         if (bandplan != NULL && bandplanVisible) {
@@ -1249,8 +1283,10 @@ namespace ImGui {
             fftLines++;
             currentFFTLine = ((currentFFTLine + waterfallHeight) % waterfallHeight);
             fftLines = std::min<float>(fftLines, waterfallHeight);
-            return &rawFFTs[currentFFTLine * rawFFTSize];
+            lastFFTBuffer = &rawFFTs[currentFFTLine * rawFFTSize];
+            return lastFFTBuffer;
         }
+        lastFFTBuffer = rawFFTs;
         return rawFFTs;
     }
 
@@ -1259,15 +1295,38 @@ namespace ImGui {
      */
     void WaterFall::pushFFT() {
         if (rawFFTs == NULL) { return; }
+        uint64_t pushed = fftCount.fetch_add(1, std::memory_order_relaxed) + 1;
+        const float* src = lastFFTBuffer ? lastFFTBuffer : rawFFTs;
+        std::vector<float> row;
+        if (rawFFTSize > 0) {
+            row.resize(rawFFTSize);
+            if (src) { memcpy(row.data(), src, (size_t)rawFFTSize * sizeof(float)); }
+        }
+        lastFFTBuffer = nullptr;
+        size_t qsize;
+        {
+            std::lock_guard<std::mutex> lk(pendingFFTMtx);
+            if (pendingFFTs.size() >= 16) { pendingFFTs.pop_front(); }
+            pendingFFTs.push_back(std::move(row));
+            qsize = pendingFFTs.size();
+        }
+        if (wfTraceEnabled()) {
+            fprintf(stderr, "[wf] push t=%lld count=%llu q=%zu\n", currentTimeMillis(),
+                    (unsigned long long)pushed, qsize);
+            fflush(stderr);
+        }
+        buf_mtx.unlock();
+    }
+
+    void WaterFall::applyFFTRow(float* rawRow) {
         MEASURE_LOCK_GUARD(latestFFTMtx);
-        fftCount.fetch_add(1, std::memory_order_relaxed);
 
         double offsetRatio = viewOffset / (wholeBandwidth / 2.0);
         int drawDataSize = (viewBandwidth / wholeBandwidth) * rawFFTSize;
         int drawDataStart = (((double)rawFFTSize / 2.0) * (offsetRatio + 1)) - (drawDataSize / 2);
 
         if (waterfallVisible) {
-            doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth, &rawFFTs[currentFFTLine * rawFFTSize], latestFFT);
+            doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth, rawRow, latestFFT);
 
             waterfallHeadSectionHeight++;
             if (waterfallHeadSectionHeight > waterfallMaxSectionHeight) {
@@ -1297,7 +1356,7 @@ namespace ImGui {
             waterfallUpdate = true;
         }
         else {
-            doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth, rawFFTs, latestFFT);
+            doZoom(drawDataStart, drawDataSize, rawFFTSize, dataWidth, rawRow, latestFFT);
             fftLines = 1;
         }
 
@@ -1314,11 +1373,11 @@ namespace ImGui {
             float dummy;
             if (snrSmoothing) {
                 float newSNR = 0.0f;
-                calculateVFOSignalInfo(waterfallVisible ? &rawFFTs[currentFFTLine * rawFFTSize] : rawFFTs, vfos[selectedVFO], dummy, newSNR);
+                calculateVFOSignalInfo(rawRow, vfos[selectedVFO], dummy, newSNR);
                 selectedVFOSNR = (snrSmoothingBeta * selectedVFOSNR) + (snrSmoothingAlpha * newSNR);
             }
             else {
-                calculateVFOSignalInfo(waterfallVisible ? &rawFFTs[currentFFTLine * rawFFTSize] : rawFFTs, vfos[selectedVFO], dummy, selectedVFOSNR);
+                calculateVFOSignalInfo(rawRow, vfos[selectedVFO], dummy, selectedVFOSNR);
             }
         }
 
@@ -1328,8 +1387,43 @@ namespace ImGui {
                 latestFFTHold[i] = std::max<float>(latestFFT[i], latestFFTHold[i] - fftHoldSpeed);
             }
         }
+    }
 
-        buf_mtx.unlock();
+    void WaterFall::presentPendingFFTs() {
+        if (rawFFTs == NULL || rawFFTSize <= 0 || dataWidth <= 0) { return; }
+        if (waterfallVisible && waterfallHeight <= 0) { return; }
+        double rate = sigpath::iqFrontEnd.getFFTRate();
+        if (rate <= 0.0) { rate = 60.0; }
+        double interval = 1000.0 / rate;
+        long long now = currentTimeMillis();
+        if (nextFFTPresentMs == 0.0 || (double)now - nextFFTPresentMs > 500.0) {
+            nextFFTPresentMs = (double)now;
+        }
+        int presented = 0;
+        for (;;) {
+            if (presented >= 4) { break; }
+            if ((double)now + 0.5 < nextFFTPresentMs) { break; }
+            std::vector<float> row;
+            {
+                std::lock_guard<std::mutex> lk(pendingFFTMtx);
+                if (pendingFFTs.empty()) { break; }
+                row = std::move(pendingFFTs.front());
+                pendingFFTs.pop_front();
+            }
+            if ((int)row.size() != rawFFTSize) { continue; }
+            applyFFTRow(row.data());
+            presentedFFTCount++;
+            presented++;
+            nextFFTPresentMs += interval;
+        }
+        bool empty;
+        {
+            std::lock_guard<std::mutex> lk(pendingFFTMtx);
+            empty = pendingFFTs.empty();
+        }
+        if (empty && nextFFTPresentMs < (double)now) {
+            nextFFTPresentMs = (double)now;
+        }
     }
 
     inline void WaterFall::setTextureStatus(int index, int value) {
@@ -1560,6 +1654,11 @@ namespace ImGui {
     void WaterFall::setRawFFTSize(int size) {
         MEASURE_LOCK_GUARD(buf_mtx);
         rawFFTSize = size;
+        {
+            std::lock_guard<std::mutex> lk(pendingFFTMtx);
+            pendingFFTs.clear();
+        }
+        lastFFTBuffer = nullptr;
         int wfSize = std::max<int>(1, waterfallHeight);
         if (rawFFTs != NULL) {
             rawFFTs = (float*)realloc(rawFFTs, rawFFTSize * wfSize * sizeof(float));

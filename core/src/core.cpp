@@ -556,7 +556,7 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["snrSmoothingSpeed"] = 20;
     defConfig["fastFFT"] = false;
     defConfig["fftHeight"] = 300;
-    defConfig["fftRate"] = 20;
+    defConfig["fftRate"] = 60;
     defConfig["fftSize"] = 65536;
     defConfig["fftWindow"] = 2;
     defConfig["frequency"] = 100000000.0;
@@ -682,6 +682,10 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["moduleInstances"]["Audio Sink"] = "audio_sink";
     defConfig["moduleInstances"]["Brown Audio Sink"] = "brown_audio_sink";
     defConfig["moduleInstances"]["Network Sink"] = "network_sink";
+#ifdef __APPLE__
+    defConfig["moduleInstances"]["CoreAudio Sink"]["module"] = "macos_coreaudio_sink";
+    defConfig["moduleInstances"]["CoreAudio Sink"]["enabled"] = true;
+#endif
 
     defConfig["moduleInstances"]["Radio"] = "radio";
 
@@ -746,7 +750,11 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["operatorLocation"] = "KO80";
 
     defConfig["streams"]["Radio"]["muted"] = false;
+#ifdef __APPLE__
+    defConfig["streams"]["Radio"]["sink"] = "CoreAudio";
+#else
     defConfig["streams"]["Radio"]["sink"] = "Audio";
+#endif
     defConfig["streams"]["Radio"]["volume"] = 1.0f;
 
     defConfig["windowSize"]["h"] = 720;
@@ -851,6 +859,11 @@ int sdrpp_main(int argc, char* argv[]) {
 #ifdef __ANDROID__
     if (!core::configManager.conf["moduleInstances"].contains("Radiosonde Decoder")) {
         core::configManager.conf["moduleInstances"]["Radiosonde Decoder"] = defConfig["moduleInstances"]["Radiosonde Decoder"];
+    }
+#endif
+#ifdef __APPLE__
+    if (!core::configManager.conf["moduleInstances"].contains("CoreAudio Sink")) {
+        core::configManager.conf["moduleInstances"]["CoreAudio Sink"] = defConfig["moduleInstances"]["CoreAudio Sink"];
     }
 #endif
 

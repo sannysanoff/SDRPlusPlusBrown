@@ -15,7 +15,7 @@ namespace net {
         RS_RBN_PULL = 5,
     };
 
-    std::string to_string(net::ReportingSource source) {
+    inline std::string to_string(net::ReportingSource source) {
         switch (source) {
             case net::RS_WSPRNET_PULL:
                 return ("WSPR");

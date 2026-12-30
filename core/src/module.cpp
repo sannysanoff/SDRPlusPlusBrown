@@ -256,3 +256,87 @@ void ModuleManager::doPostInitAll() {
         inst.instance->postInit();
     }
 }
+
+bool ModuleManager::registerStaticModule(const ModuleInfo_t* info, void (*init)(), Instance* (*createInstance)(std::string),
+                                         void (*deleteInstance)(Instance*), void (*end)(), const char* (*shlibsGate)()) {
+    if (!info || !info->name || info->name[0] == '\0') {
+        flog::error("Static module has an invalid name");
+        return false;
+    }
+    if (!init || !createInstance || !deleteInstance || !end) {
+        flog::error("Static module {0} is missing entry points", info->name);
+        return false;
+    }
+    if (shlibsGate) {
+        const char* missing = shlibsGate();
+        if (missing != nullptr) {
+            flog::error("Skipping module {0}: shlibs {1}", info->name, missing);
+            return false;
+        }
+    }
+    Module_t mod;
+    mod.handle = (void*)info;
+    mod.info = (ModuleInfo_t*)info;
+    mod.init = init;
+    mod.createInstance = createInstance;
+    mod.deleteInstance = deleteInstance;
+    mod.end = end;
+    if (modules.find(mod.info->name) != modules.end()) {
+        flog::error("{0} has the same name as an already loaded module", info->name);
+        return false;
+    }
+    try {
+        mod.init();
+        modules[mod.info->name] = mod;
+        flog::info(" ..... ok static {}", mod.info->name);
+        return true;
+    } catch (std::exception& e) {
+        flog::error("Failed to initialize module {0}: {}", mod.info->name, e.what());
+        return false;
+    }
+}
+
+void ModuleManager::loadModulesFromDirectory(std::string dir, std::function<void(const std::string&)> onLoading) {
+#ifdef SDRPP_SHLIBS_HOST
+    (void)dir;
+    (void)onLoading;
+    extern void shlibs_register_modules();
+    shlibs_register_modules();
+#else
+    // Load modules from /module directory
+    if (std::filesystem::is_directory(dir)) {
+        for (const auto& file : std::filesystem::directory_iterator(dir)) {
+            std::string path = file.path().generic_string();
+            if (file.path().extension().generic_string() != SDRPP_MOD_EXTENTSION) {
+                continue;
+            }
+            if (!file.is_regular_file()) { continue; }
+            flog::info("Loading {0}", path);
+            if (onLoading) { onLoading(file.path().filename().string()); }
+            loadModule(path);
+        }
+    }
+    else {
+        flog::warn("Module directory {0} does not exist, not loading modules from directory", dir);
+    }
+#endif
+}
+
+void ModuleManager::loadModulesFromConfig(const std::vector<std::string>& paths, std::function<void(const std::string&)> onLoading) {
+#ifndef SDRPP_SHLIBS_HOST
+    // Load additional modules specified through config
+    for (auto const& path : paths) {
+#ifndef __ANDROID__
+        std::string apath = std::filesystem::absolute(path).string();
+        flog::info("Loading {0}", apath);
+        if (onLoading) { onLoading(std::filesystem::path(path).filename().string()); }
+        loadModule(apath);
+#else
+        loadModule(path);
+#endif
+    }
+#else
+    (void)paths;
+    (void)onLoading;
+#endif
+}

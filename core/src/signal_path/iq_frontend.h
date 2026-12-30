@@ -55,6 +55,7 @@ public:
     void setFFTWindow(FFTWindow fftWindow);
 
     void flushInputBuffer();
+    void updateInputChunk();
 
     void start();
     void stop();

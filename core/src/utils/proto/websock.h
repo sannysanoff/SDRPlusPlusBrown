@@ -1,7 +1,7 @@
 #pragma once
 #include <map>
 #include <string>
-#include "../net.h"
+#include <utils/net.h>
 #include "http.h"
 #include <stdio.h>
 #include <random>
