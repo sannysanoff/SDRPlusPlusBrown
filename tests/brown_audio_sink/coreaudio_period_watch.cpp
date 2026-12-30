@@ -4,9 +4,11 @@
 #include <cstring>
 #include <iostream>
 #include <thread>
-#include "../../sink_modules/brown_audio_sink/src/coreaudio_period_watch.h"
+#include "../../core/src/platform/coreaudio_period_watch.h"
 
 #ifdef __APPLE__
+#include <CoreAudio/CoreAudio.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <RtAudio.h>
 
 struct SinkState {

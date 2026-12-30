@@ -16,7 +16,7 @@
 #include "shared_microphone.h"
 #include "sink_config.h"
 #include "output_buffer.h"
-#include "coreaudio_period_watch.h"
+#include <platform/coreaudio_period_watch.h>
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -28,7 +28,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 static bool rtaudioCallbackError;
 
@@ -564,7 +564,7 @@ MOD_EXPORT void _INIT_() {
     config.enableAutoSave();
 }
 
-MOD_EXPORT void* _CREATE_INSTANCE_(std::string name) {
+MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     AudioSinkModule* instance = new AudioSinkModule(name);
     return instance;
 }
