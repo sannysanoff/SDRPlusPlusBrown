@@ -237,7 +237,7 @@ jobs:
 
         # librfnm pinned to the last revision with the rx_stream(format, int*) API rfnm_source uses.
         - name: Install librfnm
-          run: git clone https://github.com/AlexandreRouma/librfnm ; cd librfnm ; git checkout aa305290a9e8e6af13806275d0c21a0b580d8e23 ; mkdir build ; cd build ; cmake .. -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake" ; cmake --build . --config Release ; cmake --install .
+          run: git clone https://github.com/AlexandreRouma/librfnm ; cd librfnm ; git checkout aa305290a9e8e6af13806275d0c21a0b580d8e23 ; mkdir build ; cd build ; cmake .. -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=/FIalgorithm /FIchrono" "-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake" ; cmake --build . --config Release ; cmake --install .
 
         - name: Install libfobos
           run: git clone https://github.com/AlexandreRouma/libfobos ; cd libfobos ; mkdir build ; cd build ; cmake .. -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake" ; cmake --build . --config Release ; cmake --install .
@@ -327,7 +327,7 @@ jobs:
 
         # librfnm pinned to the last revision with the rx_stream(format, int*) API rfnm_source uses.
         - name: Install librfnm
-          run: git clone https://github.com/AlexandreRouma/librfnm && cd librfnm && git checkout aa305290a9e8e6af13806275d0c21a0b580d8e23 && mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release && make && sudo make install && cd ..
+          run: git clone https://github.com/AlexandreRouma/librfnm && cd librfnm && git checkout aa305290a9e8e6af13806275d0c21a0b580d8e23 && mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=-include algorithm -include chrono" && make && sudo make install && cd ..
 
         - name: Install libfobos
           run: git clone https://github.com/AlexandreRouma/libfobos && cd libfobos && mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release && make && sudo make install && cd ..
@@ -465,7 +465,7 @@ jobs:
 
         # librfnm pinned to the last revision with the rx_stream(format, int*) API rfnm_source uses.
         - name: Install librfnm
-          run: git clone https://github.com/AlexandreRouma/librfnm && cd librfnm && git checkout aa305290a9e8e6af13806275d0c21a0b580d8e23 && mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release && make && sudo make install && cd ..
+          run: git clone https://github.com/AlexandreRouma/librfnm && cd librfnm && git checkout aa305290a9e8e6af13806275d0c21a0b580d8e23 && mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=-include algorithm -include chrono" && make && sudo make install && cd ..
 
         - name: Install libfobos
           run: git clone https://github.com/AlexandreRouma/libfobos && cd libfobos && mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release && make && sudo make install && cd ..

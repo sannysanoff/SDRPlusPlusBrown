@@ -60,7 +60,8 @@ cd librfnm
 git checkout aa305290a9e8e6af13806275d0c21a0b580d8e23
 mkdir build
 cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+# Pinned librfnm revision predates two include fixes; supply them to every TU.
+cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr "-DCMAKE_CXX_FLAGS=-include algorithm -include chrono"
 make -j2
 make install
 cd ../../
