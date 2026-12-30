@@ -94,13 +94,13 @@ public:
     };
 
     ModuleManager::Module_t loadModule(std::string path);
-    // shlibs host (static module image): register a module whose entry points
-    // are linked in-process. shlibsGate is the module's 6th method; when it
+    // shim build (static module image): register a module whose entry points
+    // are linked in-process. shimGate is the module's 6th method; when it
     // returns non-NULL (missing library names) the module is skipped.
     bool registerStaticModule(const ModuleInfo_t* info, void (*init)(), Instance* (*createInstance)(std::string),
-                              void (*deleteInstance)(Instance*), void (*end)(), const char* (*shlibsGate)());
+                              void (*deleteInstance)(Instance*), void (*end)(), const char* (*shimGate)());
 
-    // Load every available module: the static registry in the shlibs host build,
+    // Load every available module: the static registry in the shim build,
     // the plugin directory otherwise. onLoading receives the file name for the
     // loading screen.
     void loadModulesFromDirectory(std::string dir, std::function<void(const std::string&)> onLoading);

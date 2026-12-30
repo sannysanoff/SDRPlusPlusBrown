@@ -258,7 +258,7 @@ void ModuleManager::doPostInitAll() {
 }
 
 bool ModuleManager::registerStaticModule(const ModuleInfo_t* info, void (*init)(), Instance* (*createInstance)(std::string),
-                                         void (*deleteInstance)(Instance*), void (*end)(), const char* (*shlibsGate)()) {
+                                         void (*deleteInstance)(Instance*), void (*end)(), const char* (*shimGate)()) {
     if (!info || !info->name || info->name[0] == '\0') {
         flog::error("Static module has an invalid name");
         return false;
@@ -267,15 +267,16 @@ bool ModuleManager::registerStaticModule(const ModuleInfo_t* info, void (*init)(
         flog::error("Static module {0} is missing entry points", info->name);
         return false;
     }
-    if (shlibsGate) {
-        const char* missing = shlibsGate();
+    if (shimGate) {
+        const char* missing = shimGate();
         if (missing != nullptr) {
-            flog::error("Skipping module {0}: shlibs {1}", info->name, missing);
+            flog::error("Skipping module {0}: shim {1}", info->name, missing);
             return false;
         }
     }
     Module_t mod;
-    mod.handle = (void*)info;
+    // handle is HMODULE on Windows, void* elsewhere; the static image has no real one.
+    mod.handle = reinterpret_cast<decltype(mod.handle)>(const_cast<ModuleInfo_t*>(info));
     mod.info = (ModuleInfo_t*)info;
     mod.init = init;
     mod.createInstance = createInstance;
@@ -297,11 +298,11 @@ bool ModuleManager::registerStaticModule(const ModuleInfo_t* info, void (*init)(
 }
 
 void ModuleManager::loadModulesFromDirectory(std::string dir, std::function<void(const std::string&)> onLoading) {
-#ifdef SDRPP_SHLIBS_HOST
+#ifdef SDRPP_STATIC_MODULES
     (void)dir;
     (void)onLoading;
-    extern void shlibs_register_modules();
-    shlibs_register_modules();
+    extern void shim_register_modules();
+    shim_register_modules();
 #else
     // Load modules from /module directory
     if (std::filesystem::is_directory(dir)) {
@@ -323,7 +324,7 @@ void ModuleManager::loadModulesFromDirectory(std::string dir, std::function<void
 }
 
 void ModuleManager::loadModulesFromConfig(const std::vector<std::string>& paths, std::function<void(const std::string&)> onLoading) {
-#ifndef SDRPP_SHLIBS_HOST
+#ifndef SDRPP_STATIC_MODULES
     // Load additional modules specified through config
     for (auto const& path : paths) {
 #ifndef __ANDROID__

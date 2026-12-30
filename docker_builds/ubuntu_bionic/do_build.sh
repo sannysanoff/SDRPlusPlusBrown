@@ -55,6 +55,9 @@ cd ..
 # Install librfnm
 git clone https://github.com/AlexandreRouma/librfnm
 cd librfnm
+# Pin: newer librfnm drops include/librfnm/librfnm.h and changes the rx_stream()
+# signature that rfnm_source uses.
+git checkout aa305290a9e8e6af13806275d0c21a0b580d8e23
 mkdir build
 cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr

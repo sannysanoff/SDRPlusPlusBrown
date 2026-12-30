@@ -41,51 +41,25 @@ Copyright (c) 2020 Meng Rao <raomeng1@gmail.com>
 #include <chrono>
 #include <algorithm>
 
-#ifdef _WIN32
-inline uint16_t htobe16(uint16_t host_16bits) {
-    char* a = (char*)&host_16bits;
-    std::swap(a[0], a[1]);
-    return host_16bits;
-}
+// Byte-order helpers. Named ws_* so they never collide with the htobe16/be64toh
+// family that glibc, musl and libkern provide, several of which are macros.
+#if defined(_MSC_VER)
+#include <stdlib.h>
+static inline uint16_t ws_bswap16(uint16_t v) { return _byteswap_ushort(v); }
+static inline uint32_t ws_bswap32(uint32_t v) { return _byteswap_ulong(v); }
+static inline uint64_t ws_bswap64(uint64_t v) { return _byteswap_uint64(v); }
+#else
+static inline uint16_t ws_bswap16(uint16_t v) { return __builtin_bswap16(v); }
+static inline uint32_t ws_bswap32(uint32_t v) { return __builtin_bswap32(v); }
+static inline uint64_t ws_bswap64(uint64_t v) { return __builtin_bswap64(v); }
 #endif
 
-#ifdef _WIN32
-inline uint64_t htobe64(uint64_t host_64bits) {
-    uint64_t z; 
-    char* a = (char*)&host_64bits;
-    char* b = (char*)&z;
-    for (int i = 0; i < 8; i++) {
-        b[i] = a[7 - i];
-    }
-    return z;
-}
-#endif
-
-
-#ifdef __APPLE__
-
-#include <libkern/OSByteOrder.h>
-
-uint64_t htobe64(uint64_t value) {
-    return OSSwapHostToBigInt64(value);
-}
-
-uint16_t be16toh(uint16_t value) {
-    return OSSwapBigToHostInt16(value);
-}
-
-uint64_t be64toh(uint64_t value) {
-    return OSSwapBigToHostInt64(value);
-}
-
-uint32_t be32toh(uint32_t value) {
-    return OSSwapBigToHostInt32(value);
-}
-
-uint16_t htobe16(uint16_t z) {
-    return htons(z);
-}
-#endif
+// The targets are little-endian, so host <-> big-endian is one swap.
+static inline uint16_t ws_htobe16(uint16_t v) { return ws_bswap16(v); }
+static inline uint64_t ws_htobe64(uint64_t v) { return ws_bswap64(v); }
+static inline uint16_t ws_be16toh(uint16_t v) { return ws_bswap16(v); }
+static inline uint32_t ws_be32toh(uint32_t v) { return ws_bswap32(v); }
+static inline uint64_t ws_be64toh(uint64_t v) { return ws_bswap64(v); }
 
 namespace websocket {
 
@@ -353,12 +327,12 @@ namespace websocket {
             }
             else if (pl_len < 65536) {
                 h[1] |= 126;
-                *(uint16_t*)(h + 2) = htobe16(pl_len);
+                *(uint16_t*)(h + 2) = ws_htobe16(pl_len);
                 h_len += 2;
             }
             else {
                 h[1] |= 127;
-                *(uint64_t*)(h + 2) = htobe64(pl_len);
+                *(uint64_t*)(h + 2) = ws_htobe64(pl_len);
                 h_len += 8;
             }
             if (SendMask) { // for efficency and simplicity masking-key is always set to 0
@@ -372,7 +346,7 @@ namespace websocket {
 
         // clean close the connection with optional status_code and reason
         void close(uint16_t status_code = 1005, const char* reason = "") {
-            *(uint16_t*)close_reason = htobe16(status_code);
+            *(uint16_t*)close_reason = ws_htobe16(status_code);
             uint32_t reason_len = snprintf((char*)close_reason + 2, sizeof(close_reason) - 2, "%s", reason);
             if (status_code != 1005) {
                 send(OPCODE_CLOSE, close_reason, 2 + reason_len);
@@ -389,7 +363,7 @@ namespace websocket {
         void init(uint64_t expire) {
             open = false;
             send_fin = true;
-            *(uint16_t*)close_reason = htobe16(1006);
+            *(uint16_t*)close_reason = ws_htobe16(1006);
             close_reason[2] = 0;
             frame_size = 0;
             expire_time = expire;
@@ -406,11 +380,11 @@ namespace websocket {
             uint64_t pl_len = data[1] & 127;
             data += 2;
             if (pl_len == 126) {
-                pl_len = be16toh(*(uint16_t*)data);
+                pl_len = ws_be16toh(*(uint16_t*)data);
                 data += 2;
             }
             else if (pl_len == 127) {
-                pl_len = be64toh(*(uint64_t*)data) & ~(1ULL << 63);
+                pl_len = ws_be64toh(*(uint64_t*)data) & ~(1ULL << 63);
                 data += 8;
             }
             if (mask) {
@@ -429,7 +403,7 @@ namespace websocket {
                     uint16_t status_code = 1005;
                     char reason[128] = { 0 };
                     if (pl_len >= 2) {
-                        status_code = be16toh(*(uint16_t*)data);
+                        status_code = ws_be16toh(*(uint16_t*)data);
                         uint64_t reason_len = std::min<uint64_t>(sizeof(reason) - 1, pl_len - 2);
                         memcpy(reason, data + 2, reason_len);
                         reason[reason_len] = 0;
@@ -474,7 +448,7 @@ namespace websocket {
         }
 
         void handleWSClose(EventHandler* handler) {
-            uint16_t status_code = be16toh(*(uint16_t*)close_reason);
+            uint16_t status_code = ws_be16toh(*(uint16_t*)close_reason);
             const char* reason = (const char*)close_reason + 2;
             if (status_code == 1006) reason = conn.getLastError();
             handler->onWSClose(*this, status_code, reason);
@@ -665,7 +639,7 @@ namespace websocket {
             while (padding_size--) in[total_len++] = 0;
             for (uint64_t i = 0; i < total_len; i += 4) {
                 uint32_t& w = *(uint32_t*)(in + i);
-                w = be32toh(w);
+                w = ws_be32toh(w);
             }
             *(uint32_t*)(in + total_len) = (uint32_t)(in_len >> 29);
             *(uint32_t*)(in + total_len + 4) = (uint32_t)(in_len << 3);
