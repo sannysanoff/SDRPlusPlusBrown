@@ -3,12 +3,13 @@
 // in core/CMakeLists.txt, so callers never branch on the build mode.
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
 
-// Runs before sdrpp_main. Connects the shlibs client when the build uses the
-// shlibs host, otherwise empty.
+// Runs before sdrpp_main. Connects the shim client when the build uses the
+// shim build, otherwise empty.
 void sdrpp_preinit();
 
 namespace platform {

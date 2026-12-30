@@ -7,6 +7,8 @@
 #include <imgui_internal.h>
 #include <imutils.h>
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <signal_path/signal_path.h>
 #include <volk/volk.h>
 #include <utils/flog.h>
