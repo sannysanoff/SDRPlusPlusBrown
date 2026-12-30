@@ -311,7 +311,8 @@ jobs:
             fi
 
         - name: Install volk
-          run: git clone --recursive https://github.com/gnuradio/volk && cd volk && mkdir build && cd build && cmake -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_BUILD_TYPE=Release .. && make -j3 && sudo make install && cd ../../
+          # volk's cmake picks its own Python3; install mako for the interpreter on PATH and pin it.
+          run: python3 -m pip install mako || python3 -m pip install --break-system-packages mako ; git clone --recursive https://github.com/gnuradio/volk && cd volk && mkdir build && cd build && cmake -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$(command -v python3)" .. && make -j3 && sudo make install && cd ../../
 
         - name: Install SDRplay API
           run: wget https://www.sdrpp.org/ci/SDRplayAPI-macos-installer-universal-3.15.1.pkg && sudo installer -pkg SDRplayAPI-macos-installer-universal-3.15.1.pkg -target /
@@ -446,7 +447,8 @@ jobs:
             fi
 
         - name: Install volk
-          run: git clone --recursive https://github.com/gnuradio/volk && cd volk && mkdir build && cd build && cmake -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_BUILD_TYPE=Release .. && make -j3 && sudo make install && cd ../../
+          # volk's cmake picks its own Python3; install mako for the interpreter on PATH and pin it.
+          run: python3 -m pip install mako || python3 -m pip install --break-system-packages mako ; git clone --recursive https://github.com/gnuradio/volk && cd volk && mkdir build && cd build && cmake -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$(command -v python3)" .. && make -j3 && sudo make install && cd ../../
 
         - name: Install SDRplay API
           run: wget https://www.sdrpp.org/ci/SDRplayAPI-macos-installer-universal-3.15.1.pkg && sudo installer -pkg SDRplayAPI-macos-installer-universal-3.15.1.pkg -target /
