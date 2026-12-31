@@ -1,6 +1,6 @@
 // Batched VOLK dot-product helpers. A batch carries many consecutive FIR
 // outputs in one call: the local implementation loops over the per-sample VOLK
-// kernels, the shlibs build forwards the whole batch over one RPC.
+// kernels, the shim build forwards the whole batch over one RPC.
 #pragma once
 #include <stdint.h>
 #ifdef __cplusplus

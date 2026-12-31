@@ -1,9 +1,9 @@
-// shlibs server: a standalone process that dlopens the real libraries and
+// shim server: a standalone process that dlopens the real libraries and
 // serves them to the SDR++ process over TCP on loopback. Single binary: no
 // library is linked at build time, all are hard-coded here and dlopen'd.
 #include "server.h"
-#include "../shlibs_shm.h"
-#include "../shlibs_profile.h"
+#include "../shim_shm.h"
+#include "../shim_profile.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -305,31 +305,31 @@ struct HardLib {
 };
 
 const HardLib kHardLibs[] = {
-    { LIB_LIBUSB, &srv_lib_libusb, kPathsLibusb, {} },
-    { LIB_AIRSPY, &srv_lib_airspy, kPathsAirspy, { LIB_LIBUSB } },
-    { LIB_AIRSPYHF, &srv_lib_airspyhf, kPathsAirspyhf, { LIB_LIBUSB } },
-    { LIB_HACKRF, &srv_lib_hackrf, kPathsHackrf, { LIB_LIBUSB } },
-    { LIB_RTLSDR, &srv_lib_rtlsdr, kPathsRtlsdr, { LIB_LIBUSB } },
-    { LIB_PORTAUDIO, &srv_lib_portaudio, kPathsPortaudio, {} },
-    { LIB_RTAUDIO, &srv_lib_rtaudio, kPathsRtaudio, {} },
-    { LIB_VOLK, &srv_lib_volk, kPathsVolk, {} },
-    { LIB_FFTW3F, &srv_lib_fftw, kPathsFftw3f, {} },
-    { LIB_ZSTD, &srv_lib_zstd, kPathsZstd, {} },
-    { LIB_VDSP, &srv_lib_vdsp, kPathsVdsp, {} },
-    { LIB_GLFW, &srv_lib_glfw, kPathsGlfw, {} },
-    { LIB_OPENGL, &srv_lib_opengl, kPathsOpengl, {} },
-    { LIB_PLATFORM, &srv_lib_platform, kPathsPlatform, {} },
-    { LIB_COREAUDIO, &srv_lib_coreaudio, kPathsCoreaudio, {} },
+    { SHIM_LIB_LIBUSB, &srv_lib_libusb, kPathsLibusb, {} },
+    { SHIM_LIB_AIRSPY, &srv_lib_airspy, kPathsAirspy, { SHIM_LIB_LIBUSB } },
+    { SHIM_LIB_AIRSPYHF, &srv_lib_airspyhf, kPathsAirspyhf, { SHIM_LIB_LIBUSB } },
+    { SHIM_LIB_HACKRF, &srv_lib_hackrf, kPathsHackrf, { SHIM_LIB_LIBUSB } },
+    { SHIM_LIB_RTLSDR, &srv_lib_rtlsdr, kPathsRtlsdr, { SHIM_LIB_LIBUSB } },
+    { SHIM_LIB_PORTAUDIO, &srv_lib_portaudio, kPathsPortaudio, {} },
+    { SHIM_LIB_RTAUDIO, &srv_lib_rtaudio, kPathsRtaudio, {} },
+    { SHIM_LIB_VOLK, &srv_lib_volk, kPathsVolk, {} },
+    { SHIM_LIB_FFTW3F, &srv_lib_fftw, kPathsFftw3f, {} },
+    { SHIM_LIB_ZSTD, &srv_lib_zstd, kPathsZstd, {} },
+    { SHIM_LIB_VDSP, &srv_lib_vdsp, kPathsVdsp, {} },
+    { SHIM_LIB_GLFW, &srv_lib_glfw, kPathsGlfw, {} },
+    { SHIM_LIB_OPENGL, &srv_lib_opengl, kPathsOpengl, {} },
+    { SHIM_LIB_PLATFORM, &srv_lib_platform, kPathsPlatform, {} },
+    { SHIM_LIB_COREAUDIO, &srv_lib_coreaudio, kPathsCoreaudio, {} },
 };
 
 /* Libraries whose calls must run on the server's main thread (macOS window
  * creation and the OpenGL context have main-thread / thread affinity). */
 bool is_main_thread_lib(int lib) {
-    return lib == LIB_GLFW || lib == LIB_OPENGL;
+    return lib == SHIM_LIB_GLFW || lib == SHIM_LIB_OPENGL;
 }
 
-bool g_loaded[LIB_COUNT] = {false};
-std::string g_err[LIB_COUNT];
+bool g_loaded[SHIM_LIB_COUNT] = {false};
+std::string g_err[SHIM_LIB_COUNT];
 
 /* ---- loading ---- */
 
@@ -337,7 +337,7 @@ void load_libraries() {
     for (const HardLib& h : kHardLibs) {
         const char* missingDep = nullptr;
         for (int d : h.deps) {
-            if (!g_loaded[d]) { missingDep = shlibs_lib_name(d); break; }
+            if (!g_loaded[d]) { missingDep = shim_lib_name(d); break; }
         }
         if (missingDep) {
             g_err[h.index] = std::string("dependency not loaded: ") + missingDep;
@@ -376,18 +376,18 @@ const SvrLib* lib_by_index(int idx) {
 
 void handle_call(uint32_t req_id, uint32_t fn, std::vector<uint8_t> payload) {
     int lib = (int)(fn >> 16);
-    if (lib < 0 || lib >= LIB_COUNT || !g_loaded[lib]) {
-        srv::die("call to unloaded library %s (fn 0x%08x)", lib >= 0 && lib < LIB_COUNT ? shlibs_lib_name(lib) : "?", fn);
+    if (lib < 0 || lib >= SHIM_LIB_COUNT || !g_loaded[lib]) {
+        srv::die("call to unloaded library %s (fn 0x%08x)", lib >= 0 && lib < SHIM_LIB_COUNT ? shim_lib_name(lib) : "?", fn);
     }
     const SvrLib* L = lib_by_index(lib);
     BufRd in(payload.data(), payload.size());
     Buf out;
-    bool prof = shlibs_prof_active();
-    uint64_t prof_t0 = prof ? shlibs_prof_now_ns() : 0;
+    bool prof = shim_prof_active();
+    uint64_t prof_t0 = prof ? shim_prof_now_ns() : 0;
     L->handle(fn, in, out);
     if (prof) {
-        uint64_t prof_t1 = shlibs_prof_now_ns();
-        shlibs_prof_record(prof_t1, prof_t1 - prof_t0, 0, fn, req_id >> SHLIBS_TID_SHIFT,
+        uint64_t prof_t1 = shim_prof_now_ns();
+        shim_prof_record(prof_t1, prof_t1 - prof_t0, 0, fn, req_id >> SHIM_TID_SHIFT,
                            (uint32_t)payload.size(), (uint32_t)out.b.size());
     }
     send_frame(SH_FRAME_REPLY, 0, req_id, out.data(), out.size());
@@ -473,18 +473,18 @@ std::deque<MainTask> g_mtq;
 
 void handle_call_main(uint32_t req_id, uint32_t fn, const std::vector<uint8_t>& payload) {
     int lib = (int)(fn >> 16);
-    if (lib < 0 || lib >= LIB_COUNT || !g_loaded[lib]) {
-        srv::die("call to unloaded library %s (fn 0x%08x)", lib >= 0 && lib < LIB_COUNT ? shlibs_lib_name(lib) : "?", fn);
+    if (lib < 0 || lib >= SHIM_LIB_COUNT || !g_loaded[lib]) {
+        srv::die("call to unloaded library %s (fn 0x%08x)", lib >= 0 && lib < SHIM_LIB_COUNT ? shim_lib_name(lib) : "?", fn);
     }
     const SvrLib* L = lib_by_index(lib);
     BufRd in(payload.data(), payload.size());
     Buf out;
-    bool prof = shlibs_prof_active();
-    uint64_t prof_t0 = prof ? shlibs_prof_now_ns() : 0;
+    bool prof = shim_prof_active();
+    uint64_t prof_t0 = prof ? shim_prof_now_ns() : 0;
     L->handle(fn, in, out);
     if (prof) {
-        uint64_t prof_t1 = shlibs_prof_now_ns();
-        shlibs_prof_record(prof_t1, prof_t1 - prof_t0, 0, fn, req_id >> SHLIBS_TID_SHIFT,
+        uint64_t prof_t1 = shim_prof_now_ns();
+        shim_prof_record(prof_t1, prof_t1 - prof_t0, 0, fn, req_id >> SHIM_TID_SHIFT,
                            (uint32_t)payload.size(), (uint32_t)out.b.size());
     }
     send_frame(SH_FRAME_REPLY, 0, req_id, out.data(), out.size());
@@ -496,24 +496,24 @@ void handle_call_main(uint32_t req_id, uint32_t fn, const std::vector<uint8_t>& 
  * writer or queue thread in between. */
 void handle_call_direct(uint32_t fn, uint32_t tid, const uint8_t* payload, uint32_t plen, Buf& out) {
     int lib = (int)(fn >> 16);
-    if (lib < 0 || lib >= LIB_COUNT || !g_loaded[lib]) {
-        srv::die("call to unloaded library %s (fn 0x%08x)", lib >= 0 && lib < LIB_COUNT ? shlibs_lib_name(lib) : "?", fn);
+    if (lib < 0 || lib >= SHIM_LIB_COUNT || !g_loaded[lib]) {
+        srv::die("call to unloaded library %s (fn 0x%08x)", lib >= 0 && lib < SHIM_LIB_COUNT ? shim_lib_name(lib) : "?", fn);
     }
     const SvrLib* L = lib_by_index(lib);
     BufRd in(payload, plen);
-    bool prof = shlibs_prof_active();
-    uint64_t prof_t0 = prof ? shlibs_prof_now_ns() : 0;
+    bool prof = shim_prof_active();
+    uint64_t prof_t0 = prof ? shim_prof_now_ns() : 0;
     L->handle(fn, in, out);
     if (prof) {
-        uint64_t prof_t1 = shlibs_prof_now_ns();
-        shlibs_prof_record(prof_t1, prof_t1 - prof_t0, 0, fn, tid, plen, (uint32_t)out.b.size());
+        uint64_t prof_t1 = shim_prof_now_ns();
+        shim_prof_record(prof_t1, prof_t1 - prof_t0, 0, fn, tid, plen, (uint32_t)out.b.size());
     }
 }
 
 void tid_worker_shm(uint32_t tid) {
     ShmTidMb* mb = &g_shm_hdr->tid_mb[tid];
-    uint8_t* req = g_shm_base + SHLIBS_SHM_TID_REQ_OFF + (size_t)tid * SHLIBS_SHM_TID_BUF;
-    uint8_t* rsp = g_shm_base + SHLIBS_SHM_TID_RSP_OFF + (size_t)tid * SHLIBS_SHM_TID_BUF;
+    uint8_t* req = g_shm_base + SHIM_SHM_TID_REQ_OFF + (size_t)tid * SHIM_SHM_TID_BUF;
+    uint8_t* rsp = g_shm_base + SHIM_SHM_TID_RSP_OFF + (size_t)tid * SHIM_SHM_TID_BUF;
     uint32_t seen = 0;
     for (;;) {
         uint32_t seq = __atomic_load_n(&mb->req_seq, __ATOMIC_ACQUIRE);
@@ -521,10 +521,10 @@ void tid_worker_shm(uint32_t tid) {
             seen = seq;
             uint32_t fn = mb->req_fn;
             uint32_t len = mb->req_len;
-            if (len > SHLIBS_SHM_TID_BUF) srv::die("tid %u request too large: %u", tid, len);
+            if (len > SHIM_SHM_TID_BUF) srv::die("tid %u request too large: %u", tid, len);
             Buf out;
             handle_call_direct(fn, tid, req, len, out);
-            if (out.b.size() > SHLIBS_SHM_TID_BUF) {
+            if (out.b.size() > SHIM_SHM_TID_BUF) {
                 srv::die("tid %u reply too large: %zu", tid, out.b.size());
             }
             if (!out.b.empty()) memcpy(rsp, out.b.data(), out.b.size());
@@ -539,7 +539,7 @@ void tid_worker_shm(uint32_t tid) {
 }
 
 void start_shm_tid_workers() {
-    for (uint32_t tid = 2; tid < SHLIBS_SHM_TID_SLOTS; tid++) {
+    for (uint32_t tid = 2; tid < SHIM_SHM_TID_SLOTS; tid++) {
         std::thread(tid_worker_shm, tid).detach();
     }
 }
@@ -568,10 +568,10 @@ void main_thread_loop() {
                 uint32_t fn = mb->req_fn;
                 uint32_t tid = mb->req_tid;
                 uint32_t len = mb->req_len;
-                if (len > SHLIBS_SHM_MAIN_BUF) srv::die("main request too large: %u", len);
+                if (len > SHIM_SHM_MAIN_BUF) srv::die("main request too large: %u", len);
                 Buf out;
                 handle_call_direct(fn, tid, g_shm_main_req, len, out);
-                if (out.b.size() > SHLIBS_SHM_MAIN_BUF) {
+                if (out.b.size() > SHIM_SHM_MAIN_BUF) {
                     srv::die("main reply too large: %zu", out.b.size());
                 }
                 if (!out.b.empty()) memcpy(g_shm_main_rsp, out.b.data(), out.b.size());
@@ -610,7 +610,7 @@ void reader_loop() {
         if (h.len) read_exact(payload.data(), h.len);
         if (h.kind == SH_FRAME_CALL) {
             int lib = (int)(h.target >> 16);
-            uint32_t tid = h.id >> SHLIBS_TID_SHIFT;
+            uint32_t tid = h.id >> SHIM_TID_SHIFT;
             if (tid == 1 || is_main_thread_lib(lib)) {
                 MainTask t;
                 t.req_id = h.id;
@@ -652,18 +652,18 @@ void reader_loop() {
 void handshake() {
     uint32_t hello[4];
     read_exact(hello, sizeof(hello));
-    if (hello[0] != SHLIBS_MAGIC) srv::die("client handshake: bad magic 0x%08x", hello[0]);
-    if (hello[1] != SHLIBS_VERSION) srv::die("client handshake: version %u != %u", hello[1], SHLIBS_VERSION);
-    if (hello[2] != SHLIBS_ENDIAN_PROBE) {
+    if (hello[0] != SHIM_MAGIC) srv::die("client handshake: bad magic 0x%08x", hello[0]);
+    if (hello[1] != SHIM_VERSION) srv::die("client handshake: version %u != %u", hello[1], SHIM_VERSION);
+    if (hello[2] != SHIM_ENDIAN_PROBE) {
         srv::die("client handshake: endianness mismatch (0x%08x)", hello[2]);
     }
     if (hello[3] != (uint32_t)sizeof(void*)) {
         srv::die("client handshake: pointer size %u != %zu", hello[3], sizeof(void*));
     }
-    uint32_t hdr[3] = {SHLIBS_MAGIC, SHLIBS_VERSION, (uint32_t)LIB_COUNT};
+    uint32_t hdr[3] = {SHIM_MAGIC, SHIM_VERSION, (uint32_t)SHIM_LIB_COUNT};
     write_full(hdr, sizeof(hdr));
-    for (int i = 0; i < LIB_COUNT; i++) {
-        std::string name = shlibs_lib_name(i);
+    for (int i = 0; i < SHIM_LIB_COUNT; i++) {
+        std::string name = shim_lib_name(i);
         uint32_t nlen = (uint32_t)name.size();
         uint8_t loaded = g_loaded[i] ? 1 : 0;
         std::string err = g_err[i];
@@ -686,7 +686,7 @@ namespace srv {
     va_start(ap, fmt);
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
-    fprintf(stderr, "[shlibs-server] FATAL: %s\n", msg);
+    fprintf(stderr, "[shim-server] FATAL: %s\n", msg);
     fflush(stderr);
     abort();
 }
@@ -731,44 +731,44 @@ int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
     signal(SIGPIPE, SIG_IGN);
-    shlibs_prof_open(".srv");
+    shim_prof_open(".srv");
 
     pid_t watch_parent = getppid();
-    if (const char* penv = getenv("SDRPP_SHLIBS_PARENT_PID"); penv && *penv) {
+    if (const char* penv = getenv("SDRPP_SHIM_PARENT_PID"); penv && *penv) {
         watch_parent = (pid_t)atoi(penv);
     }
     if (watch_parent > 1) {
         std::thread(parent_watch_loop, watch_parent).detach();
     }
 
-    const char* stdio_env = getenv("SDRPP_SHLIBS_STDIO");
+    const char* stdio_env = getenv("SDRPP_SHIM_STDIO");
     if (stdio_env && *stdio_env == '1') {
         // stdio transport: protocol frames arrive on stdin, replies leave on stdout.
         g_rfd = 0;
         g_wfd = 1;
         g_conn = 1;
     }
-    else if (const char* shmfd = getenv("SDRPP_SHLIBS_SHM_FD"); shmfd && *shmfd) {
+    else if (const char* shmfd = getenv("SDRPP_SHIM_SHM_FD"); shmfd && *shmfd) {
         // Shared-memory transport: the mapping was created by the client and
         // its descriptor inherited across fork/exec.
         int fd = atoi(shmfd);
-        void* base = mmap(nullptr, SHLIBS_SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        void* base = mmap(nullptr, SHIM_SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (base == MAP_FAILED) srv::die("shm mmap: %s", strerror(errno));
         ShmHdr* hdr = (ShmHdr*)base;
-        if (hdr->magic != SHLIBS_SHM_MAGIC || hdr->version != SHLIBS_SHM_VERSION) {
+        if (hdr->magic != SHIM_SHM_MAGIC || hdr->version != SHIM_SHM_VERSION) {
             srv::die("shm header mismatch (magic 0x%08x version %u)", hdr->magic, hdr->version);
         }
-        shm_ring_init(&g_shm_in, &hdr->c2s, (uint8_t*)base + SHLIBS_SHM_C2S_OFF, srv_shm_wait, srv_shm_wake);
-        shm_ring_init(&g_shm_out, &hdr->s2c, (uint8_t*)base + SHLIBS_SHM_S2C_OFF, srv_shm_wait, srv_shm_wake);
+        shm_ring_init(&g_shm_in, &hdr->c2s, (uint8_t*)base + SHIM_SHM_C2S_OFF, srv_shm_wait, srv_shm_wake);
+        shm_ring_init(&g_shm_out, &hdr->s2c, (uint8_t*)base + SHIM_SHM_S2C_OFF, srv_shm_wait, srv_shm_wake);
         g_shm_main = &hdr->main_mb;
-        g_shm_main_req = (uint8_t*)base + SHLIBS_SHM_MAIN_REQ_OFF;
-        g_shm_main_rsp = (uint8_t*)base + SHLIBS_SHM_MAIN_RSP_OFF;
+        g_shm_main_req = (uint8_t*)base + SHIM_SHM_MAIN_REQ_OFF;
+        g_shm_main_rsp = (uint8_t*)base + SHIM_SHM_MAIN_RSP_OFF;
         g_shm_hdr = hdr;
         g_shm_base = (uint8_t*)base;
         g_use_shm = true;
         close(fd);
     }
-    else if (const char* connfd = getenv("SDRPP_SHLIBS_CONN_FD"); connfd && *connfd) {
+    else if (const char* connfd = getenv("SDRPP_SHIM_CONN_FD"); connfd && *connfd) {
         // Connected socket handed over by the parent (AF_UNIX socketpair).
         g_conn = atoi(connfd);
         int one = 1;
@@ -781,7 +781,7 @@ int main(int argc, char** argv) {
     }
     else {
         int lfd = -1;
-        const char* envfd = getenv("SDRPP_SHLIBS_LISTEN_FD");
+        const char* envfd = getenv("SDRPP_SHIM_LISTEN_FD");
         if (envfd && *envfd) {
             lfd = atoi(envfd);
         }
@@ -800,7 +800,7 @@ int main(int argc, char** argv) {
             if (listen(lfd, 1) != 0) srv::die("listen: %s", strerror(errno));
             socklen_t alen = sizeof(addr);
             getsockname(lfd, (sockaddr*)&addr, &alen);
-            printf("SDRPP_SHLIBS_PORT %d\n", ntohs(addr.sin_port));
+            printf("SDRPP_SHIM_PORT %d\n", ntohs(addr.sin_port));
             fflush(stdout);
         }
 

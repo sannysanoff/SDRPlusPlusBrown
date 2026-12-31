@@ -22,7 +22,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ -1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 #define INPUT_SAMPLE_RATE VOR_IN_SR
 

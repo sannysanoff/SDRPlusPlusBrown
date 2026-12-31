@@ -1,5 +1,5 @@
 // Force-included into every C++ translation unit built by ftlc (see
-// shlibs/ftlc/build_ftlc.py). The pinned DAB-Radio engine reaches its
+// ftlc/build_ftlc.py). The pinned DAB-Radio engine reaches its
 // tcb::span header both through the include path and through relative
 // includes; providing the std::span mapping here and pre-setting tcb's
 // include guard makes every path resolve to the same definition.

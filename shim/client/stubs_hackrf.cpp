@@ -1,7 +1,7 @@
 // Client-side hackrf stub.
-#include "../shlibs_proto.h"
-#include "../shlibs_ids.h"
-#include "shlibs_client_internal.h"
+#include "../shim_proto.h"
+#include "../shim_ids.h"
+#include "shim_client_internal.h"
 #include <hackrf.h>
 #include <string.h>
 
@@ -9,25 +9,25 @@ static uint64_t H(const void* p) { return (uint64_t)(uintptr_t)p; }
 static void* P(uint64_t v) { return (void*)(uintptr_t)v; }
 
 extern "C" int hackrf_init() {
-    if (!shlibs::lib_ok(LIB_HACKRF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_HACKRF)) return -1;
     Buf a, r;
-    shlibs::call(FN_HACKRF_INIT, a, r);
+    shim::call(FN_HACKRF_INIT, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" int hackrf_exit() {
-    if (!shlibs::lib_ok(LIB_HACKRF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_HACKRF)) return -1;
     Buf a, r;
-    shlibs::call(FN_HACKRF_EXIT, a, r);
+    shim::call(FN_HACKRF_EXIT, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" hackrf_device_list_t* hackrf_device_list() {
-    if (!shlibs::lib_ok(LIB_HACKRF)) return nullptr;
+    if (!shim::lib_ok(SHIM_LIB_HACKRF)) return nullptr;
     Buf a, r;
-    shlibs::call(FN_HACKRF_DEVICE_LIST, a, r);
+    shim::call(FN_HACKRF_DEVICE_LIST, a, r);
     BufRd rd(r.data(), r.size());
     uint8_t present = rd.get<uint8_t>();
     if (!present) {
@@ -65,10 +65,10 @@ extern "C" void hackrf_device_list_free(hackrf_device_list_t* list) {
 }
 
 extern "C" int hackrf_open_by_serial(const char* const desired_serial_number, hackrf_device** device) {
-    if (!shlibs::lib_ok(LIB_HACKRF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_HACKRF)) return -1;
     Buf a, r;
     a.put_str(desired_serial_number);
-    shlibs::call(FN_HACKRF_OPEN_BY_SERIAL, a, r);
+    shim::call(FN_HACKRF_OPEN_BY_SERIAL, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     uint64_t dev = rd.get<uint64_t>();
@@ -77,21 +77,21 @@ extern "C" int hackrf_open_by_serial(const char* const desired_serial_number, ha
 }
 
 extern "C" int hackrf_close(hackrf_device* device) {
-    if (!shlibs::lib_ok(LIB_HACKRF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_HACKRF)) return -1;
     Buf a, r;
     a.put<uint64_t>(H(device));
-    shlibs::call(FN_HACKRF_CLOSE, a, r);
+    shim::call(FN_HACKRF_CLOSE, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 #define HACKRF_CALL1(fn, id, type)                                                       \
     extern "C" int fn(hackrf_device* device, type value) {                               \
-        if (!shlibs::lib_ok(LIB_HACKRF)) return -1;                                      \
+        if (!shim::lib_ok(SHIM_LIB_HACKRF)) return -1;                                      \
         Buf a, r;                                                                        \
         a.put<uint64_t>(H(device));                                                      \
         a.put<type>(value);                                                              \
-        shlibs::call(id, a, r);                                                          \
+        shim::call(id, a, r);                                                          \
         BufRd rd(r.data(), r.size());                                                    \
         return rd.get<int32_t>();                                                        \
     }
@@ -105,10 +105,10 @@ HACKRF_CALL1(hackrf_set_vga_gain, FN_HACKRF_SET_VGA_GAIN, uint32_t)
 HACKRF_CALL1(hackrf_set_antenna_enable, FN_HACKRF_SET_ANTENNA_ENABLE, uint8_t)
 
 extern "C" uint32_t hackrf_compute_baseband_filter_bw(const uint32_t bandwidth_hz) {
-    if (!shlibs::lib_ok(LIB_HACKRF)) return 0;
+    if (!shim::lib_ok(SHIM_LIB_HACKRF)) return 0;
     Buf a, r;
     a.put<uint32_t>(bandwidth_hz);
-    shlibs::call(FN_HACKRF_COMPUTE_BASEBAND_FILTER_BW, a, r);
+    shim::call(FN_HACKRF_COMPUTE_BASEBAND_FILTER_BW, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<uint32_t>();
 }
@@ -116,10 +116,10 @@ extern "C" uint32_t hackrf_compute_baseband_filter_bw(const uint32_t bandwidth_h
 static thread_local char g_errname_buf[128];
 
 extern "C" const char* hackrf_error_name(enum hackrf_error errcode) {
-    if (!shlibs::lib_ok(LIB_HACKRF)) return "";
+    if (!shim::lib_ok(SHIM_LIB_HACKRF)) return "";
     Buf a, r;
     a.put<int32_t>((int32_t)errcode);
-    shlibs::call(FN_HACKRF_ERROR_NAME, a, r);
+    shim::call(FN_HACKRF_ERROR_NAME, a, r);
     BufRd rd(r.data(), r.size());
     std::string s = rd.get_str();
     snprintf(g_errname_buf, sizeof(g_errname_buf), "%s", s.c_str());
@@ -127,12 +127,12 @@ extern "C" const char* hackrf_error_name(enum hackrf_error errcode) {
 }
 
 extern "C" int hackrf_start_rx(hackrf_device* device, hackrf_sample_block_cb_fn callback, void* rx_ctx) {
-    if (!shlibs::lib_ok(LIB_HACKRF)) return -1;
-    uint32_t cb = shlibs::cb_alloc(CB_HACKRF, (void*)callback, rx_ctx);
+    if (!shim::lib_ok(SHIM_LIB_HACKRF)) return -1;
+    uint32_t cb = shim::cb_alloc(CB_HACKRF, (void*)callback, rx_ctx);
     Buf a, r;
     a.put<uint64_t>(H(device));
     a.put<uint32_t>(cb);
-    shlibs::call(FN_HACKRF_START_RX, a, r);
+    shim::call(FN_HACKRF_START_RX, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }

@@ -22,7 +22,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 enum {
     SINK_MODE_TCP,
@@ -350,7 +350,7 @@ MOD_EXPORT void _INIT_() {
     config.enableAutoSave();
 }
 
-MOD_EXPORT void* _CREATE_INSTANCE_(std::string name) {
+MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     MPEGADTSSinkModule* instance = new MPEGADTSSinkModule(name);
     return instance;
 }

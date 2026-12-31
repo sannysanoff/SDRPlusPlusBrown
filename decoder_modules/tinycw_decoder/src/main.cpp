@@ -20,7 +20,7 @@
 // CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS, but that does not export data symbols, so a
 // module whose inline ImGui code touches GImGui fails to link on Windows. Resolve
 // it through the exported GetCurrentContext() instead, as ch_tetra_demodulator does.
-#ifndef GImGui
+#if !defined(GImGui)
 #define GImGui (ImGui::GetCurrentContext())
 #endif
 #include <imgui.h>
@@ -68,7 +68,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 namespace {
 // Vertical space (px, before style scaling) reserved between the oscilloscope

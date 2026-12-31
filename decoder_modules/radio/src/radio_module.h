@@ -30,7 +30,7 @@
 #include "demod.h"
 #include "radio_module_interface.h"
 
-extern ConfigManager config;
+extern ConfigManager radio_config;
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -56,15 +56,15 @@ public:
         ifnrPresets.define("Voice", IFNR_PRESET_VOICE);
         ifnrPresets.define("Narrow Band", IFNR_PRESET_NARROW_BAND);
 
-        // Initialize the config if it doesn't exist
+        // Initialize the radio_config if it doesn't exist
         bool created = false;
-        config.acquire();
-        if (!config.conf.contains(name)) {
-            config.conf[name]["selectedDemodId"] = 1;
+        radio_config.acquire();
+        if (!radio_config.conf.contains(name)) {
+            radio_config.conf[name]["selectedDemodId"] = 1;
             created = true;
         }
-        selectedDemodID = config.conf[name]["selectedDemodId"];
-        config.release(created);
+        selectedDemodID = radio_config.conf[name]["selectedDemodId"];
+        radio_config.release(created);
 
         // Initialize the VFO
         vfo = sigpath::vfoManager.createVFO(name, ImGui::WaterfallVFO::REF_CENTER, 0, 200000, 200000, 50000, 200000, false);
@@ -143,7 +143,7 @@ public:
         onRemoveSubstreamHandler.handler = &removeSubstreamHandler;
         onRemoveSubstreamHandler.ctx = this;
 
-        // read config for substreams
+        // read radio_config for substreams
         for(int i=1; i<10; i++) {
             auto secondaryName = SinkManager::makeSecondaryStreamName(name, i);
             if (sigpath::sinkManager.configContains(secondaryName)) {
@@ -514,10 +514,10 @@ public:
         selectedDemodID = id;
         selectDemod(demod);
 
-        // Save config
-        config.acquire();
-        config.conf[name]["selectedDemodId"] = id;
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name]["selectedDemodId"] = id;
+        radio_config.release(true);
         auto endTime = std::chrono::high_resolution_clock::now();
         flog::warn("Demod switch took {0} us", (int64_t)((std::chrono::duration_cast<std::chrono::microseconds>(endTime - startTime)).count()));
         return true;
@@ -759,9 +759,9 @@ private:
         if (ImGui::InputInt(("##_radio_snap_" + _this->name).c_str(), &_this->snapInterval, 1, 100)) {
             if (_this->snapInterval < 1) { _this->snapInterval = 1; }
             _this->vfo->setSnapInterval(_this->snapInterval);
-            config.acquire();
-            config.conf[_this->name][_this->selectedDemod->getName()]["snapInterval"] = _this->snapInterval;
-            config.release(true);
+            radio_config.acquire();
+            radio_config.conf[_this->name][_this->selectedDemod->getName()]["snapInterval"] = _this->snapInterval;
+            radio_config.release(true);
         }
 
         // Deemphasis mode
@@ -881,23 +881,23 @@ private:
         }
         if (!demod) { return NULL; }
 
-        // Default config
+        // Default radio_config
         double bw = demod->getDefaultBandwidth();
-        config.acquire();
-        if (!config.conf[name].contains(demod->getName())) {
-            config.conf[name][demod->getName()]["bandwidth"] = bw;
-            config.conf[name][demod->getName()]["snapInterval"] = demod->getDefaultSnapInterval();
-            config.conf[name][demod->getName()]["squelchLevel"] = MIN_SQUELCH;
-            config.conf[name][demod->getName()]["squelchEnabled"] = false;
-            config.release(true);
+        radio_config.acquire();
+        if (!radio_config.conf[name].contains(demod->getName())) {
+            radio_config.conf[name][demod->getName()]["bandwidth"] = bw;
+            radio_config.conf[name][demod->getName()]["snapInterval"] = demod->getDefaultSnapInterval();
+            radio_config.conf[name][demod->getName()]["squelchLevel"] = MIN_SQUELCH;
+            radio_config.conf[name][demod->getName()]["squelchEnabled"] = false;
+            radio_config.release(true);
         }
         else {
-            config.release();
+            radio_config.release();
         }
         bw = std::clamp<double>(bw, demod->getMinBandwidth(), demod->getMaxBandwidth());
 
         // Initialize
-        demod->init(name, &config, ifChain.out, bw, streams.front()->getSampleRate());
+        demod->init(name, &radio_config, ifChain.out, bw, streams.front()->getSampleRate());
 
         return demod;
     }
@@ -920,7 +920,7 @@ private:
         // Set AF chain's input
         afChain.setInput(selectedDemod->getOutput(), [=](dsp::stream<dsp::stereo_t>* out){ afsplitter.setInput(out); });
 
-        // Load config
+        // Load radio_config
         bandwidth = selectedDemod->getDefaultBandwidth();
         minBandwidth = selectedDemod->getMinBandwidth();
         maxBandwidth = selectedDemod->getMaxBandwidth();
@@ -941,55 +941,55 @@ private:
         nbEnabled = false;
         nbLevel = 0.0f;
         double ifSamplerate = selectedDemod->getIFSampleRate();
-        config.acquire();
-        if (config.conf[name][selectedDemod->getName()].contains("bandwidth")) {
-            bandwidth = config.conf[name][selectedDemod->getName()]["bandwidth"];
+        radio_config.acquire();
+        if (radio_config.conf[name][selectedDemod->getName()].contains("bandwidth")) {
+            bandwidth = radio_config.conf[name][selectedDemod->getName()]["bandwidth"];
             bandwidth = std::clamp<double>(bandwidth, minBandwidth, maxBandwidth);
         }
-        if (config.conf[name][selectedDemod->getName()].contains("snapInterval")) {
-            snapInterval = config.conf[name][selectedDemod->getName()]["snapInterval"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("snapInterval")) {
+            snapInterval = radio_config.conf[name][selectedDemod->getName()]["snapInterval"];
         }
-        if (config.conf[name][selectedDemod->getName()].contains("squelchLevel")) {
-            squelchLevel = config.conf[name][selectedDemod->getName()]["squelchLevel"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("squelchLevel")) {
+            squelchLevel = radio_config.conf[name][selectedDemod->getName()]["squelchLevel"];
         }
-        if (config.conf[name][selectedDemod->getName()].contains("squelchEnabled")) {
-            squelchEnabled = config.conf[name][selectedDemod->getName()]["squelchEnabled"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("squelchEnabled")) {
+            squelchEnabled = radio_config.conf[name][selectedDemod->getName()]["squelchEnabled"];
         }
-        if (config.conf[name][selectedDemod->getName()].contains("vowelSquelchEnabled")) {
-            vowelSquelchEnabled = config.conf[name][selectedDemod->getName()]["vowelSquelchEnabled"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("vowelSquelchEnabled")) {
+            vowelSquelchEnabled = radio_config.conf[name][selectedDemod->getName()]["vowelSquelchEnabled"];
         }
-        if (config.conf[name][selectedDemod->getName()].contains("vowelSquelchDecay")) {
-            vowelSquelchDecay = config.conf[name][selectedDemod->getName()]["vowelSquelchDecay"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("vowelSquelchDecay")) {
+            vowelSquelchDecay = radio_config.conf[name][selectedDemod->getName()]["vowelSquelchDecay"];
         }
-        if (config.conf[name][selectedDemod->getName()].contains("vowelSquelchSensitivity")) {
-            vowelSquelchSensitivity = config.conf[name][selectedDemod->getName()]["vowelSquelchSensitivity"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("vowelSquelchSensitivity")) {
+            vowelSquelchSensitivity = radio_config.conf[name][selectedDemod->getName()]["vowelSquelchSensitivity"];
         }
-        if (config.conf[name][selectedDemod->getName()].contains("deempMode")) {
-            if (!config.conf[name][selectedDemod->getName()]["deempMode"].is_string()) {
-                config.conf[name][selectedDemod->getName()]["deempMode"] = deempModes.key(deempId);
+        if (radio_config.conf[name][selectedDemod->getName()].contains("deempMode")) {
+            if (!radio_config.conf[name][selectedDemod->getName()]["deempMode"].is_string()) {
+                radio_config.conf[name][selectedDemod->getName()]["deempMode"] = deempModes.key(deempId);
             }
 
-            std::string deempOpt = config.conf[name][selectedDemod->getName()]["deempMode"];
+            std::string deempOpt = radio_config.conf[name][selectedDemod->getName()]["deempMode"];
             if (deempModes.keyExists(deempOpt)) {
                 deempId = deempModes.keyId(deempOpt);
             }
         }
-        if (config.conf[name][selectedDemod->getName()].contains("FMIFNREnabled")) {
-            FMIFNREnabled = config.conf[name][selectedDemod->getName()]["FMIFNREnabled"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("FMIFNREnabled")) {
+            FMIFNREnabled = radio_config.conf[name][selectedDemod->getName()]["FMIFNREnabled"];
         }
-        if (config.conf[name][selectedDemod->getName()].contains("fmifnrPreset")) {
-            std::string presetOpt = config.conf[name][selectedDemod->getName()]["fmifnrPreset"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("fmifnrPreset")) {
+            std::string presetOpt = radio_config.conf[name][selectedDemod->getName()]["fmifnrPreset"];
             if (ifnrPresets.keyExists(presetOpt)) {
                 fmIFPresetId = ifnrPresets.keyId(presetOpt);
             }
         }
-        if (config.conf[name][selectedDemod->getName()].contains("noiseBlankerEnabled")) {
-            nbEnabled = config.conf[name][selectedDemod->getName()]["noiseBlankerEnabled"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("noiseBlankerEnabled")) {
+            nbEnabled = radio_config.conf[name][selectedDemod->getName()]["noiseBlankerEnabled"];
         }
-        if (config.conf[name][selectedDemod->getName()].contains("noiseBlankerLevel")) {
-            nbLevel = config.conf[name][selectedDemod->getName()]["noiseBlankerLevel"];
+        if (radio_config.conf[name][selectedDemod->getName()].contains("noiseBlankerLevel")) {
+            nbLevel = radio_config.conf[name][selectedDemod->getName()]["noiseBlankerLevel"];
         }
-        config.release();
+        radio_config.release();
 
         // Configure VFO
         if (vfo) {
@@ -1056,9 +1056,9 @@ private:
         vfo->setBandwidth(bandwidth);
         selectedDemod->setBandwidth(bandwidth);
 
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["bandwidth"] = bandwidth;
-        config.release(true);
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["bandwidth"] = bandwidth;
+        radio_config.release(true);
     }
 
     void setAudioSampleRate(double sr) {
@@ -1091,20 +1091,20 @@ private:
         if (!selectedDemod) { return; }
         ifChain.setBlockEnabled(&nb, nbEnabled, [=](dsp::stream<dsp::complex_t>* out){ selectedDemod->setInput(out); });
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["noiseBlankerEnabled"] = nbEnabled;
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["noiseBlankerEnabled"] = nbEnabled;
+        radio_config.release(true);
     }
 
     void setNBLevel(float level) {
         nbLevel = std::clamp<float>(level, MIN_NB, MAX_NB);
         nb.setLevel(nbLevel);
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["noiseBlankerLevel"] = nbLevel;
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["noiseBlankerLevel"] = nbLevel;
+        radio_config.release(true);
     }
 
     void setSquelchEnabled(bool enable) {
@@ -1112,20 +1112,20 @@ private:
         if (!selectedDemod) { return; }
         ifChain.setBlockEnabled(&squelch, squelchEnabled, [=](dsp::stream<dsp::complex_t>* out){ selectedDemod->setInput(out); });
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["squelchEnabled"] = squelchEnabled;
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["squelchEnabled"] = squelchEnabled;
+        radio_config.release(true);
     }
 
     void setSquelchLevel(float level) {
         squelchLevel = std::clamp<float>(level, MIN_SQUELCH, MAX_SQUELCH);
         squelch.setLevel(squelchLevel);
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["squelchLevel"] = squelchLevel;
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["squelchLevel"] = squelchLevel;
+        radio_config.release(true);
     }
 
     void setVowelSquelchEnabled(bool enable) {
@@ -1133,30 +1133,30 @@ private:
         if (!selectedDemod) { return; }
         applyVowelSquelch();
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["vowelSquelchEnabled"] = vowelSquelchEnabled;
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["vowelSquelchEnabled"] = vowelSquelchEnabled;
+        radio_config.release(true);
     }
 
     void setVowelSquelchDecay(float seconds) {
         vowelSquelchDecay = std::clamp<float>(seconds, (float)MIN_VOWEL_DECAY, (float)MAX_VOWEL_DECAY);
         vowelSquelch.setDecay(vowelSquelchDecay);
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["vowelSquelchDecay"] = vowelSquelchDecay;
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["vowelSquelchDecay"] = vowelSquelchDecay;
+        radio_config.release(true);
     }
 
     void setVowelSquelchSensitivity(float sensitivity) {
         vowelSquelchSensitivity = std::clamp<float>(sensitivity, 0.0f, 1.0f);
         vowelSquelch.setSensitivity(vowelSquelchSensitivity);
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["vowelSquelchSensitivity"] = vowelSquelchSensitivity;
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["vowelSquelchSensitivity"] = vowelSquelchSensitivity;
+        radio_config.release(true);
     }
 
     void setFMIFNREnabled(bool enabled) {
@@ -1164,10 +1164,10 @@ private:
         if (!selectedDemod) { return; }
         ifChain.setBlockEnabled(&fmnr, FMIFNREnabled, [=](dsp::stream<dsp::complex_t>* out){ selectedDemod->setInput(out); });
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["FMIFNREnabled"] = FMIFNREnabled;
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["FMIFNREnabled"] = FMIFNREnabled;
+        radio_config.release(true);
     }
 
     void setDeemphasisMode(DeemphasisMode mode) {
@@ -1178,10 +1178,10 @@ private:
         afChain.setBlockEnabled(&deemp, deempEnabled, [=](dsp::stream<dsp::stereo_t>* out){ afsplitter.setInput(out); });
         applyVowelSquelch();
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["deempMode"] = deempModes.key(deempId);
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["deempMode"] = deempModes.key(deempId);
+        radio_config.release(true);
     }
 
     void setIFNRPreset(IFNRPreset preset) {
@@ -1196,10 +1196,10 @@ private:
         if (!selectedDemod) { return; }
         fmnr.setBins(ifnrTaps[preset]);
 
-        // Save config
-        config.acquire();
-        config.conf[name][selectedDemod->getName()]["fmifnrPreset"] = ifnrPresets.key(fmIFPresetId);
-        config.release(true);
+        // Save radio_config
+        radio_config.acquire();
+        radio_config.conf[name][selectedDemod->getName()]["fmifnrPreset"] = ifnrPresets.key(fmIFPresetId);
+        radio_config.release(true);
     }
 
 

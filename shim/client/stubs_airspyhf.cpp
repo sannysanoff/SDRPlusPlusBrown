@@ -1,17 +1,17 @@
 // Client-side airspyhf stub.
-#include "../shlibs_proto.h"
-#include "../shlibs_ids.h"
-#include "shlibs_client_internal.h"
+#include "../shim_proto.h"
+#include "../shim_ids.h"
+#include "shim_client_internal.h"
 #include <airspyhf.h>
 
 static uint64_t H(const void* p) { return (uint64_t)(uintptr_t)p; }
 static void* P(uint64_t v) { return (void*)(uintptr_t)v; }
 
 extern "C" int airspyhf_list_devices(uint64_t* serials, int count) {
-    if (!shlibs::lib_ok(LIB_AIRSPYHF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_AIRSPYHF)) return -1;
     Buf a, r;
     a.put<int32_t>(count);
-    shlibs::call(FN_AIRSPYHF_LIST_DEVICES, a, r);
+    shim::call(FN_AIRSPYHF_LIST_DEVICES, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     uint32_t n = rd.get<uint32_t>();
@@ -23,10 +23,10 @@ extern "C" int airspyhf_list_devices(uint64_t* serials, int count) {
 }
 
 extern "C" int airspyhf_open_sn(airspyhf_device_t** device, uint64_t serial_number) {
-    if (!shlibs::lib_ok(LIB_AIRSPYHF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_AIRSPYHF)) return -1;
     Buf a, r;
     a.put<uint64_t>(serial_number);
-    shlibs::call(FN_AIRSPYHF_OPEN_SN, a, r);
+    shim::call(FN_AIRSPYHF_OPEN_SN, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     uint64_t dev = rd.get<uint64_t>();
@@ -35,20 +35,20 @@ extern "C" int airspyhf_open_sn(airspyhf_device_t** device, uint64_t serial_numb
 }
 
 extern "C" int airspyhf_close(airspyhf_device_t* device) {
-    if (!shlibs::lib_ok(LIB_AIRSPYHF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_AIRSPYHF)) return -1;
     Buf a, r;
     a.put<uint64_t>(H(device));
-    shlibs::call(FN_AIRSPYHF_CLOSE, a, r);
+    shim::call(FN_AIRSPYHF_CLOSE, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" int airspyhf_get_samplerates(airspyhf_device_t* device, uint32_t* buffer, const uint32_t len) {
-    if (!shlibs::lib_ok(LIB_AIRSPYHF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_AIRSPYHF)) return -1;
     Buf a, r;
     a.put<uint64_t>(H(device));
     a.put<uint32_t>(len);
-    shlibs::call(FN_AIRSPYHF_GET_SAMPLERATES, a, r);
+    shim::call(FN_AIRSPYHF_GET_SAMPLERATES, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     uint32_t n = rd.get<uint32_t>();
@@ -60,32 +60,32 @@ extern "C" int airspyhf_get_samplerates(airspyhf_device_t* device, uint32_t* buf
 }
 
 extern "C" int airspyhf_set_samplerate(airspyhf_device_t* device, uint32_t samplerate) {
-    if (!shlibs::lib_ok(LIB_AIRSPYHF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_AIRSPYHF)) return -1;
     Buf a, r;
     a.put<uint64_t>(H(device));
     a.put<uint32_t>(samplerate);
-    shlibs::call(FN_AIRSPYHF_SET_SAMPLERATE, a, r);
+    shim::call(FN_AIRSPYHF_SET_SAMPLERATE, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" int airspyhf_set_freq(airspyhf_device_t* device, const uint32_t freq_hz) {
-    if (!shlibs::lib_ok(LIB_AIRSPYHF)) return -1;
+    if (!shim::lib_ok(SHIM_LIB_AIRSPYHF)) return -1;
     Buf a, r;
     a.put<uint64_t>(H(device));
     a.put<uint32_t>(freq_hz);
-    shlibs::call(FN_AIRSPYHF_SET_FREQ, a, r);
+    shim::call(FN_AIRSPYHF_SET_FREQ, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 #define AIRSPYHF_SET(fn, id)                                                             \
     extern "C" int fn(airspyhf_device_t* device, uint8_t value) {                        \
-        if (!shlibs::lib_ok(LIB_AIRSPYHF)) return -1;                                    \
+        if (!shim::lib_ok(SHIM_LIB_AIRSPYHF)) return -1;                                    \
         Buf a, r;                                                                        \
         a.put<uint64_t>(H(device));                                                      \
         a.put<uint8_t>(value);                                                           \
-        shlibs::call(id, a, r);                                                          \
+        shim::call(id, a, r);                                                          \
         BufRd rd(r.data(), r.size());                                                    \
         return rd.get<int32_t>();                                                        \
     }
@@ -96,12 +96,12 @@ AIRSPYHF_SET(airspyhf_set_hf_att, FN_AIRSPYHF_SET_HF_ATT)
 AIRSPYHF_SET(airspyhf_set_hf_lna, FN_AIRSPYHF_SET_HF_LNA)
 
 extern "C" int airspyhf_start(airspyhf_device_t* device, airspyhf_sample_block_cb_fn callback, void* ctx) {
-    if (!shlibs::lib_ok(LIB_AIRSPYHF)) return -1;
-    uint32_t cb = shlibs::cb_alloc(CB_AIRSPYHF, (void*)callback, ctx);
+    if (!shim::lib_ok(SHIM_LIB_AIRSPYHF)) return -1;
+    uint32_t cb = shim::cb_alloc(CB_AIRSPYHF, (void*)callback, ctx);
     Buf a, r;
     a.put<uint64_t>(H(device));
     a.put<uint32_t>(cb);
-    shlibs::call(FN_AIRSPYHF_START, a, r);
+    shim::call(FN_AIRSPYHF_START, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }

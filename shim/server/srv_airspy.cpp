@@ -1,5 +1,5 @@
 // Server-side airspy: calls the real libairspy loaded with dlopen.
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 #include <airspy.h>
 
@@ -159,4 +159,4 @@ static void handle(uint32_t fn, BufRd& in, Buf& out) {
     }
 }
 
-const SvrLib srv_lib_airspy = {LIB_AIRSPY, load, handle};
+const SvrLib srv_lib_airspy = {SHIM_LIB_AIRSPY, load, handle};

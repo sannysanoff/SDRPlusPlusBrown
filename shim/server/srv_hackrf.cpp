@@ -1,5 +1,5 @@
 // Server-side hackrf.
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 #include <hackrf.h>
 #include <stdio.h>
@@ -160,4 +160,4 @@ static void handle(uint32_t fn, BufRd& in, Buf& out) {
     }
 }
 
-const SvrLib srv_lib_hackrf = {LIB_HACKRF, load, handle};
+const SvrLib srv_lib_hackrf = {SHIM_LIB_HACKRF, load, handle};

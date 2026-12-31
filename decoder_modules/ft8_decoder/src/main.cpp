@@ -38,7 +38,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ -1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 #define INPUT_SAMPLE_RATE 14400
 

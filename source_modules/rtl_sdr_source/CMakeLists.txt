@@ -16,12 +16,6 @@ elseif (ANDROID)
             ${SDR_KIT_ROOT}/${ANDROID_ABI}/lib/librtlsdr.so
     )
 else (MSVC)
-    find_package(PkgConfig)
-
-    pkg_check_modules(LIBRTLSDR REQUIRED librtlsdr)
-    pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
-
-    target_include_directories(rtl_sdr_source PRIVATE ${LIBRTLSDR_INCLUDE_DIRS} ${LIBUSB_INCLUDE_DIRS})
-    target_link_directories(rtl_sdr_source PRIVATE ${LIBRTLSDR_LIBRARY_DIRS} ${LIBUSB_LIBRARY_DIRS})
-    target_link_libraries(rtl_sdr_source PRIVATE ${LIBRTLSDR_LIBRARIES} ${LIBUSB_LIBRARIES})
+    sdrpp_module_pkg(rtl_sdr_source rtlsdr librtlsdr)
+    sdrpp_module_pkg(rtl_sdr_source libusb-1.0 libusb-1.0)
 endif ()

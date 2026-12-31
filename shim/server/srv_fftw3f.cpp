@@ -129,4 +129,4 @@ void srv_fftw_handle(uint32_t fn, BufRd& in, Buf& out) {
 
 static bool _load_wrap(void* h) { return srv_fftw_load(h); }
 static void _handle_wrap(uint32_t fn, BufRd& in, Buf& out) { srv_fftw_handle(fn, in, out); }
-const SvrLib srv_lib_fftw = { LIB_FFTW3F, _load_wrap, _handle_wrap };
+const SvrLib srv_lib_fftw = { SHIM_LIB_FFTW3F, _load_wrap, _handle_wrap };

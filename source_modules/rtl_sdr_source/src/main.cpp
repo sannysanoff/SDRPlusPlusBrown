@@ -22,7 +22,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 const double sampleRates[] = {
     250000,
@@ -38,7 +38,7 @@ const double sampleRates[] = {
     3200000
 };
 
-const char* sampleRatesTxt[] = {
+static const char* sampleRatesTxt[] = {
     "250KHz",
     "1.024MHz",
     "1.536MHz",
@@ -615,7 +615,7 @@ MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     return new RTLSDRSourceModule(name);
 }
 
-MOD_EXPORT void _DELETE_INSTANCE_(ModuleManager::Instance* instance) {
+MOD_EXPORT void _DELETE_INSTANCE_(void* instance) {
     delete (RTLSDRSourceModule*)instance;
 }
 

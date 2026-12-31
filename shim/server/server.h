@@ -1,7 +1,7 @@
 // Server-side runtime API (single binary, libraries dlopen'd at startup).
 #pragma once
 
-#include "../shlibs_proto.h"
+#include "../shim_proto.h"
 
 namespace srv {
 

@@ -31,7 +31,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ -1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 RadiosondeDecoderModule::RadiosondeDecoderModule(std::string name) {
     this->name = name;

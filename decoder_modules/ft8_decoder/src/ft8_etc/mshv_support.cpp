@@ -3,6 +3,7 @@
 #include "mshv_support.h"
 
 #include <cassert>
+#include <sstream>
 
 #include "pfx_sfx.h"
 #include "decoderpom.h"

@@ -1,14 +1,14 @@
 // glfw client stubs: all window/input calls are forwarded to the shim server.
-#include "../shlibs_proto.h"
-#include "../shlibs_ids.h"
-#include "shlibs_client_internal.h"
+#include "../shim_proto.h"
+#include "../shim_ids.h"
+#include "shim_client_internal.h"
 #include <GLFW/glfw3.h>
 #include <map>
 #include <string>
 #include <vector>
 #include <string.h>
 
-namespace shlibs { void drain_main_callbacks(); void gl_flush(); }
+namespace shim { void drain_main_callbacks(); void gl_flush(); }
 
 namespace {
 
@@ -16,9 +16,9 @@ uint64_t H(const void* p) { return (uint64_t)(uintptr_t)p; }
 void* P(uint64_t v) { return (void*)(uintptr_t)v; }
 
 void rpc(uint32_t fn, Buf& a, Buf& r) {
-    shlibs::gl_flush();
-    shlibs::call(fn, a, r);
-    shlibs::drain_main_callbacks();
+    shim::gl_flush();
+    shim::call(fn, a, r);
+    shim::drain_main_callbacks();
 }
 
 std::map<int, void*> g_prev_cb;
@@ -27,7 +27,7 @@ void* swap_cb(int kind, void* fn, uint32_t fn_id, Buf& a, Buf& r) {
     void* prev = nullptr;
     auto it = g_prev_cb.find(kind);
     if (it != g_prev_cb.end()) prev = it->second;
-    uint32_t cid = fn ? shlibs::cb_alloc(kind, fn, nullptr) : 0;
+    uint32_t cid = fn ? shim::cb_alloc(kind, fn, nullptr) : 0;
     a.put<uint32_t>(cid);
     rpc(fn_id, a, r);
     g_prev_cb[kind] = fn;

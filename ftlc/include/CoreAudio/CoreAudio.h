@@ -1,6 +1,6 @@
 // FTLC shim: CoreAudio / AudioToolbox C API used by macos_coreaudio_sink.
 // Types and constants mirror the macOS SDK layout; calls travel over the
-// shlibs RPC channel to the audio server process.
+// shim RPC channel to the audio server process.
 #pragma once
 
 #include <stddef.h>

@@ -1,5 +1,9 @@
 #define GImGui (ImGui::GetCurrentContext())
 
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
+
 #include <imgui.h>
 #include <config.h>
 #include <core.h>
@@ -51,7 +55,7 @@ SDRPP_MOD_INFO {
     /* Max instances    */ -1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 class TetraDemodulatorModule : public ModuleManager::Instance {
 public:

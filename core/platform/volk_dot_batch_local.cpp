@@ -1,5 +1,5 @@
 // Local implementation of the batched VOLK helpers: the same per-sample VOLK
-// kernels, called in a loop here instead of travelling over the shlibs RPC.
+// kernels, called in a loop here instead of travelling over the shim RPC.
 #include <dsp/volk_dot_batch.h>
 #include <volk/volk.h>
 

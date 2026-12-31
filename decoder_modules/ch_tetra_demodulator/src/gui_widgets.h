@@ -9,10 +9,6 @@
 #include <imgui/imgui_internal.h>
 
 namespace ImGui {
-    ImVec2 operator+(ImVec2 a, ImVec2 b) {
-        return ImVec2(a.x + b.x, a.y + b.y);
-    }
-
     void BoxIndicator(float menuWidth, ImU32 color, const ImVec2& size_arg = ImVec2(0, 0)) {
         ImGuiWindow* window = GetCurrentWindow();
         ImGuiStyle& style = GetStyle();

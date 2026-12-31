@@ -399,4 +399,4 @@ void srv_volk_handle(uint32_t fn, BufRd& in, Buf& out) {
 }
 static bool _load_wrap(void* h) { return srv_volk_load(h); }
 static void _handle_wrap(uint32_t fn, BufRd& in, Buf& out) { srv_volk_handle(fn, in, out); }
-const SvrLib srv_lib_volk = { LIB_VOLK, _load_wrap, _handle_wrap };
+const SvrLib srv_lib_volk = { SHIM_LIB_VOLK, _load_wrap, _handle_wrap };

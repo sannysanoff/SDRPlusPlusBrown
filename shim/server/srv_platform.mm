@@ -1,7 +1,7 @@
 // Platform helper server handlers: CFNetwork HTTPS and AudioToolbox AAC.
 // This file is compiled with the host compiler and links the macOS frameworks;
 // the FTLC client reaches it over the shim channel.
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 
 #import <Foundation/Foundation.h>
@@ -204,4 +204,4 @@ void srv_platform_handle(uint32_t fn, BufRd& in, Buf& out) {
 
 static bool _load_wrap(void* h) { return srv_platform_load(h); }
 static void _handle_wrap(uint32_t fn, BufRd& in, Buf& out) { srv_platform_handle(fn, in, out); }
-const SvrLib srv_lib_platform = { LIB_PLATFORM, _load_wrap, _handle_wrap };
+const SvrLib srv_lib_platform = { SHIM_LIB_PLATFORM, _load_wrap, _handle_wrap };

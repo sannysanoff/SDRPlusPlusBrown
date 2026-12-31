@@ -1,5 +1,5 @@
 // Server-side airspyhf.
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 #include <airspyhf.h>
 
@@ -127,4 +127,4 @@ static void handle(uint32_t fn, BufRd& in, Buf& out) {
     }
 }
 
-const SvrLib srv_lib_airspyhf = {LIB_AIRSPYHF, load, handle};
+const SvrLib srv_lib_airspyhf = {SHIM_LIB_AIRSPYHF, load, handle};

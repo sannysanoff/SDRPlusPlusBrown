@@ -1,6 +1,6 @@
 // CoreAudio / AudioToolbox server handlers. The framework is dlopen'd; all
 // entry points are resolved through the handle passed to load().
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 
 #include <AudioToolbox/AudioToolbox.h>
@@ -266,4 +266,4 @@ bool coreaudio_load(void* handle) {
 
 } // namespace
 
-const SvrLib srv_lib_coreaudio = { LIB_COREAUDIO, coreaudio_load, coreaudio_handle };
+const SvrLib srv_lib_coreaudio = { SHIM_LIB_COREAUDIO, coreaudio_load, coreaudio_handle };

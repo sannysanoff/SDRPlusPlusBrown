@@ -1,10 +1,10 @@
-// Client-side transport for the shlibs host: spawns the server as a child
+// Client-side transport for the shim build: spawns the server as a child
 // process, runs the RPC reader / callback threads, and aborts the process if
 // the channel breaks (EPIPE, EOF, protocol violation).
-#include "shlibs_client.h"
-#include "shlibs_client_internal.h"
-#include "../shlibs_shm.h"
-#include "../shlibs_profile.h"
+#include "shim_client.h"
+#include "shim_client_internal.h"
+#include "../shim_shm.h"
+#include "../shim_profile.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -52,11 +52,11 @@ std::mutex g_write_mu;
 void set_parent_pid_env() {
     char buf[32];
     snprintf(buf, sizeof(buf), "%d", (int)getpid());
-    setenv("SDRPP_SHLIBS_PARENT_PID", buf, 1);
+    setenv("SDRPP_SHIM_PARENT_PID", buf, 1);
 }
 LibStatus* g_libs_get() {
     static LibStatus* arr = nullptr;
-    if (!arr) arr = new LibStatus[LIB_COUNT];
+    if (!arr) arr = new LibStatus[SHIM_LIB_COUNT];
     return arr;
 }
 #define g_libs g_libs_get()
@@ -71,7 +71,7 @@ std::string g_last_missing_storage;
     va_start(ap, fmt);
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
-    fprintf(stderr, "[shlibs] FATAL: %s\n", msg);
+    fprintf(stderr, "[shim] FATAL: %s\n", msg);
     fflush(stderr);
     abort();
 }
@@ -90,7 +90,7 @@ uint8_t* g_shm_main_req = nullptr;
 uint8_t* g_shm_main_rsp = nullptr;
 ShmHdr* g_shm_hdr = nullptr;
 uint8_t* g_shm_base = nullptr;
-uint32_t g_shm_tid_rseq[SHLIBS_SHM_TID_SLOTS] = {};
+uint32_t g_shm_tid_rseq[SHIM_SHM_TID_SLOTS] = {};
 std::mutex g_shm_main_mu;
 uint32_t g_shm_main_rseq = 0;
 
@@ -132,7 +132,7 @@ static void init_futex_trampoline() {
 static int cli_shm_wait(uint32_t* addr, uint32_t expected) {
 #if defined(__aarch64__) || defined(__arm64__)
     for (;;) {
-        long r = g_futex_wait2(SHLIBS_SHM_ULOCK_SHARED_4, addr, expected, 0, 0);
+        long r = g_futex_wait2(SHIM_SHM_ULOCK_SHARED_4, addr, expected, 0, 0);
         if (r == 0) return 0;
         if (r == -EINTR || r == -EFAULT || r == -ENOMEM) continue;
         return (int)r;
@@ -145,7 +145,7 @@ static int cli_shm_wait(uint32_t* addr, uint32_t expected) {
 
 static int cli_shm_wake(uint32_t* addr) {
 #if defined(__aarch64__) || defined(__arm64__)
-    return (int)g_futex_wake(SHLIBS_SHM_ULOCK_SHARED_4, addr, 0);
+    return (int)g_futex_wake(SHIM_SHM_ULOCK_SHARED_4, addr, 0);
 #else
     (void)addr;
     return 0;
@@ -240,8 +240,8 @@ struct Slot {
     Buf reply;
     std::condition_variable cv;
 };
-constexpr int SHLIBS_SLOTS = (int)SHLIBS_SLOT_MASK;
-Slot g_slots[SHLIBS_SLOTS];
+constexpr int SHIM_SLOTS = (int)SHIM_SLOT_MASK;
+Slot g_slots[SHIM_SLOTS];
 std::mutex g_slot_wait_mu;
 
 // First client thread to make a call (the main thread) gets tid 1; every
@@ -290,14 +290,14 @@ void server_watch_loop() {
         int status = 0;
         pid_t r = waitpid(g_server_pid, &status, WNOHANG);
         if (r == g_server_pid) {
-            fprintf(stderr, "[shlibs] FATAL: server process %d exited (status 0x%x)\n",
+            fprintf(stderr, "[shim] FATAL: server process %d exited (status 0x%x)\n",
                     (int)g_server_pid, status);
             fflush(stderr);
             abort();
         }
         if (r < 0 && errno == ECHILD) {
             if (kill(g_server_pid, 0) != 0 && errno == ESRCH) {
-                fprintf(stderr, "[shlibs] FATAL: server process %d disappeared\n",
+                fprintf(stderr, "[shim] FATAL: server process %d disappeared\n",
                         (int)g_server_pid);
                 fflush(stderr);
                 abort();
@@ -314,8 +314,8 @@ void reader_thread() {
         std::vector<uint8_t> payload(h.len);
         if (h.len) read_exact(payload.data(), h.len);
         if (h.kind == SH_FRAME_REPLY) {
-            uint32_t slot = h.id & SHLIBS_SLOT_MASK;
-            if (slot == 0 || slot > (uint32_t)SHLIBS_SLOTS) {
+            uint32_t slot = h.id & SHIM_SLOT_MASK;
+            if (slot == 0 || slot > (uint32_t)SHIM_SLOTS) {
                 die("protocol: reply for unknown request %u", h.id);
             }
             Slot& sl = g_slots[slot - 1];
@@ -382,7 +382,7 @@ void callback_thread() {
         Buf reply;
         if (found) {
             BufRd rd(ev.payload.data(), ev.payload.size());
-            shlibs::cb_handle(ev.cb_id, e.kind, e.fn, e.ctx, rd, reply);
+            shim::cb_handle(ev.cb_id, e.kind, e.fn, e.ctx, rd, reply);
         }
         else {
             // Entry is gone (stream was torn down); answer so the server
@@ -415,10 +415,10 @@ std::string executable_dir() {
 }
 
 std::string server_path() {
-    if (const char* e = getenv("SDRPP_SHLIBS_SERVER")) {
+    if (const char* e = getenv("SDRPP_SHIM_SERVER")) {
         if (*e) return e;
     }
-    return executable_dir() + "/sdrpp_shlibs_server";
+    return executable_dir() + "/sdrpp_shim_server";
 }
 
 void spawn_and_connect_shmem() {
@@ -431,19 +431,19 @@ void spawn_and_connect_shmem() {
         fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
     }
     if (fd < 0) die("shm open: %s", strerror(errno));
-    if (ftruncate(fd, (off_t)SHLIBS_SHM_SIZE) != 0) die("shm ftruncate: %s", strerror(errno));
-    void* base = mmap(nullptr, SHLIBS_SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (ftruncate(fd, (off_t)SHIM_SHM_SIZE) != 0) die("shm ftruncate: %s", strerror(errno));
+    void* base = mmap(nullptr, SHIM_SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (base == MAP_FAILED) die("shm mmap: %s", strerror(errno));
     ShmHdr* hdr = (ShmHdr*)base;
     memset(hdr, 0, sizeof(*hdr));
-    hdr->magic = SHLIBS_SHM_MAGIC;
-    hdr->version = SHLIBS_SHM_VERSION;
+    hdr->magic = SHIM_SHM_MAGIC;
+    hdr->version = SHIM_SHM_VERSION;
     init_futex_trampoline();
-    shm_ring_init(&g_shm_out, &hdr->c2s, (uint8_t*)base + SHLIBS_SHM_C2S_OFF, cli_shm_wait, cli_shm_wake);
-    shm_ring_init(&g_shm_in, &hdr->s2c, (uint8_t*)base + SHLIBS_SHM_S2C_OFF, cli_shm_wait, cli_shm_wake);
+    shm_ring_init(&g_shm_out, &hdr->c2s, (uint8_t*)base + SHIM_SHM_C2S_OFF, cli_shm_wait, cli_shm_wake);
+    shm_ring_init(&g_shm_in, &hdr->s2c, (uint8_t*)base + SHIM_SHM_S2C_OFF, cli_shm_wait, cli_shm_wake);
     g_shm_main = &hdr->main_mb;
-    g_shm_main_req = (uint8_t*)base + SHLIBS_SHM_MAIN_REQ_OFF;
-    g_shm_main_rsp = (uint8_t*)base + SHLIBS_SHM_MAIN_RSP_OFF;
+    g_shm_main_req = (uint8_t*)base + SHIM_SHM_MAIN_REQ_OFF;
+    g_shm_main_rsp = (uint8_t*)base + SHIM_SHM_MAIN_RSP_OFF;
     g_shm_hdr = hdr;
     g_shm_base = (uint8_t*)base;
     g_use_shm = true;
@@ -451,12 +451,12 @@ void spawn_and_connect_shmem() {
     std::string exe = server_path();
     char fdbuf[32];
     snprintf(fdbuf, sizeof(fdbuf), "%d", fd);
-    setenv("SDRPP_SHLIBS_SHM_FD", fdbuf, 1);
+    setenv("SDRPP_SHIM_SHM_FD", fdbuf, 1);
     pid_t pid = fork();
     if (pid < 0) die("fork: %s", strerror(errno));
     if (pid == 0) {
         execl(exe.c_str(), exe.c_str(), (char*)nullptr);
-        fprintf(stderr, "[shlibs] could not exec %s: %s\n", exe.c_str(), strerror(errno));
+        fprintf(stderr, "[shim] could not exec %s: %s\n", exe.c_str(), strerror(errno));
         _exit(127);
     }
     g_server_pid = pid;
@@ -469,7 +469,7 @@ void spawn_and_connect_shmem() {
 
 void spawn_and_connect() {
     set_parent_pid_env();
-    const char* transport = getenv("SDRPP_SHLIBS_TRANSPORT");
+    const char* transport = getenv("SDRPP_SHIM_TRANSPORT");
     bool use_stdio = transport && strcmp(transport, "stdio") == 0;
     bool use_tcp = transport && (strcmp(transport, "tcp") == 0 || strcmp(transport, "socket") == 0);
     bool use_unix = transport && (strcmp(transport, "unix") == 0 || strcmp(transport, "socketpair") == 0);
@@ -491,13 +491,13 @@ void spawn_and_connect() {
         std::string exe = server_path();
         char fdbuf[32];
         snprintf(fdbuf, sizeof(fdbuf), "%d", sv[1]);
-        setenv("SDRPP_SHLIBS_CONN_FD", fdbuf, 1);
+        setenv("SDRPP_SHIM_CONN_FD", fdbuf, 1);
         pid_t pid = fork();
         if (pid < 0) die("fork: %s", strerror(errno));
         if (pid == 0) {
             close(sv[0]);
             execl(exe.c_str(), exe.c_str(), (char*)nullptr);
-            fprintf(stderr, "[shlibs] could not exec %s: %s\n", exe.c_str(), strerror(errno));
+            fprintf(stderr, "[shim] could not exec %s: %s\n", exe.c_str(), strerror(errno));
             _exit(127);
         }
         g_server_pid = pid;
@@ -524,9 +524,9 @@ void spawn_and_connect() {
             dup2(s2c[1], 1);
             close(c2s[0]); close(c2s[1]);
             close(s2c[0]); close(s2c[1]);
-            setenv("SDRPP_SHLIBS_STDIO", "1", 1);
+            setenv("SDRPP_SHIM_STDIO", "1", 1);
             execl(exe.c_str(), exe.c_str(), (char*)nullptr);
-            fprintf(stderr, "[shlibs] could not exec %s: %s\n", exe.c_str(), strerror(errno));
+            fprintf(stderr, "[shim] could not exec %s: %s\n", exe.c_str(), strerror(errno));
             _exit(127);
         }
         g_server_pid = pid;
@@ -556,14 +556,14 @@ void spawn_and_connect() {
 
     char fdbuf[32];
     snprintf(fdbuf, sizeof(fdbuf), "%d", lfd);
-    setenv("SDRPP_SHLIBS_LISTEN_FD", fdbuf, 1);
+    setenv("SDRPP_SHIM_LISTEN_FD", fdbuf, 1);
 
     std::string exe = server_path();
     pid_t pid = fork();
     if (pid < 0) die("fork: %s", strerror(errno));
     if (pid == 0) {
         execl(exe.c_str(), exe.c_str(), (char*)nullptr);
-        fprintf(stderr, "[shlibs] could not exec %s: %s\n", exe.c_str(), strerror(errno));
+        fprintf(stderr, "[shim] could not exec %s: %s\n", exe.c_str(), strerror(errno));
         _exit(127);
     }
     g_server_pid = pid;
@@ -580,7 +580,7 @@ void spawn_and_connect() {
         fd = -1;
         usleep(2000);
     }
-    if (fd < 0) die("could not connect to shlibs server on 127.0.0.1:%d", port);
+    if (fd < 0) die("could not connect to shim server on 127.0.0.1:%d", port);
     g_fd = fd;
     g_rfd = fd;
     g_wfd = fd;
@@ -593,19 +593,19 @@ void handshake() {
         uint32_t endian;
         uint32_t ptr_size;
     } hello;
-    hello.magic = SHLIBS_MAGIC;
-    hello.version = SHLIBS_VERSION;
-    hello.endian = SHLIBS_ENDIAN_PROBE;
+    hello.magic = SHIM_MAGIC;
+    hello.version = SHIM_VERSION;
+    hello.endian = SHIM_ENDIAN_PROBE;
     hello.ptr_size = (uint32_t)sizeof(void*);
     write_full(&hello, sizeof(hello));
 
     uint32_t hdr[3];
     read_exact(hdr, sizeof(hdr));
-    if (hdr[0] != SHLIBS_MAGIC) die("server handshake: bad magic 0x%08x", hdr[0]);
-    if (hdr[1] != SHLIBS_VERSION) die("server handshake: version %u != %u", hdr[1], SHLIBS_VERSION);
+    if (hdr[0] != SHIM_MAGIC) die("server handshake: bad magic 0x%08x", hdr[0]);
+    if (hdr[1] != SHIM_VERSION) die("server handshake: version %u != %u", hdr[1], SHIM_VERSION);
     uint32_t count = hdr[2];
-    if (count > (uint32_t)LIB_COUNT) count = LIB_COUNT;
-    for (int i = 0; i < LIB_COUNT; i++) { g_libs[i].name = shlibs_lib_name(i); g_libs[i].loaded = false; }
+    if (count > (uint32_t)SHIM_LIB_COUNT) count = SHIM_LIB_COUNT;
+    for (int i = 0; i < SHIM_LIB_COUNT; i++) { g_libs[i].name = shim_lib_name(i); g_libs[i].loaded = false; }
     for (uint32_t i = 0; i < hdr[2]; i++) {
         uint32_t nlen;
         read_exact(&nlen, 4);
@@ -617,7 +617,7 @@ void handshake() {
         read_exact(&elen, 4);
         std::string err(elen, 0);
         if (elen) read_exact(&err[0], elen);
-        for (int k = 0; k < LIB_COUNT; k++) {
+        for (int k = 0; k < SHIM_LIB_COUNT; k++) {
             if (g_libs[k].name == name) {
                 g_libs[k].loaded = loaded != 0;
                 g_libs[k].err = err;
@@ -625,33 +625,33 @@ void handshake() {
             }
         }
     }
-    for (int i = 0; i < LIB_COUNT; i++) {
+    for (int i = 0; i < SHIM_LIB_COUNT; i++) {
         if (g_libs[i].loaded) continue;
-        fprintf(stderr, "[shlibs] library not loaded: %s (%s)\n", g_libs[i].name.c_str(),
+        fprintf(stderr, "[shim] library not loaded: %s (%s)\n", g_libs[i].name.c_str(),
                 g_libs[i].err.empty() ? "not provided by server" : g_libs[i].err.c_str());
     }
 }
 
 } // namespace
 
-namespace shlibs {
+namespace shim {
 
 bool lib_ok(int lib) {
-    if (lib < 0 || lib >= LIB_COUNT) return false;
+    if (lib < 0 || lib >= SHIM_LIB_COUNT) return false;
     return g_libs[lib].loaded;
 }
 
 void call(uint32_t fn, const Buf& args, Buf& reply) {
     if (!g_inited && !g_init_running) {
         g_init_running = true;
-        sdrpp_shlibs_client_init();
+        sdrpp_shim_client_init();
     }
     uint32_t tid = my_tid();
-    uint64_t prof_t0 = shlibs_prof_active() ? shlibs_prof_now_ns() : 0;
+    uint64_t prof_t0 = shim_prof_active() ? shim_prof_now_ns() : 0;
     int fnlib = (int)(fn >> 16);
     if (g_use_shm && g_shm_main &&
-        (tid == 1 || fnlib == LIB_GLFW || fnlib == LIB_OPENGL) &&
-        args.size() <= SHLIBS_SHM_MAIN_BUF) {
+        (tid == 1 || fnlib == SHIM_LIB_GLFW || fnlib == SHIM_LIB_OPENGL) &&
+        args.size() <= SHIM_SHM_MAIN_BUF) {
         std::lock_guard<std::mutex> lk(g_shm_main_mu);
         ShmMainMb* mb = g_shm_main;
         if (args.size()) memcpy(g_shm_main_req, args.data(), args.size());
@@ -673,17 +673,17 @@ void call(uint32_t fn, const Buf& args, Buf& reply) {
         reply.b.resize(rlen);
         if (rlen) memcpy(reply.b.data(), g_shm_main_rsp, rlen);
         if (prof_t0) {
-            uint64_t prof_t1 = shlibs_prof_now_ns();
-            shlibs_prof_record(prof_t1, prof_t1 - prof_t0, 1, fn, tid,
+            uint64_t prof_t1 = shim_prof_now_ns();
+            shim_prof_record(prof_t1, prof_t1 - prof_t0, 1, fn, tid,
                                (uint32_t)args.size(), rlen);
         }
         return;
     }
-    if (g_use_shm && g_shm_hdr && tid >= 2 && tid < SHLIBS_SHM_TID_SLOTS &&
-        args.size() <= SHLIBS_SHM_TID_BUF) {
+    if (g_use_shm && g_shm_hdr && tid >= 2 && tid < SHIM_SHM_TID_SLOTS &&
+        args.size() <= SHIM_SHM_TID_BUF) {
         ShmTidMb* mb = &g_shm_hdr->tid_mb[tid];
-        uint8_t* req = g_shm_base + SHLIBS_SHM_TID_REQ_OFF + (size_t)tid * SHLIBS_SHM_TID_BUF;
-        uint8_t* rsp = g_shm_base + SHLIBS_SHM_TID_RSP_OFF + (size_t)tid * SHLIBS_SHM_TID_BUF;
+        uint8_t* req = g_shm_base + SHIM_SHM_TID_REQ_OFF + (size_t)tid * SHIM_SHM_TID_BUF;
+        uint8_t* rsp = g_shm_base + SHIM_SHM_TID_RSP_OFF + (size_t)tid * SHIM_SHM_TID_BUF;
         if (args.size()) memcpy(req, args.data(), args.size());
         mb->req_fn = fn;
         mb->req_len = (uint32_t)args.size();
@@ -700,14 +700,14 @@ void call(uint32_t fn, const Buf& args, Buf& reply) {
         reply.b.resize(rlen);
         if (rlen) memcpy(reply.b.data(), rsp, rlen);
         if (prof_t0) {
-            uint64_t prof_t1 = shlibs_prof_now_ns();
-            shlibs_prof_record(prof_t1, prof_t1 - prof_t0, 1, fn, tid,
+            uint64_t prof_t1 = shim_prof_now_ns();
+            shim_prof_record(prof_t1, prof_t1 - prof_t0, 1, fn, tid,
                                (uint32_t)args.size(), rlen);
         }
         return;
     }
     int idx = -1;
-    for (int i = 0; i < SHLIBS_SLOTS; i++) {
+    for (int i = 0; i < SHIM_SLOTS; i++) {
         uint32_t expected = 0;
         if (g_slots[i].state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
             idx = i;
@@ -716,7 +716,7 @@ void call(uint32_t fn, const Buf& args, Buf& reply) {
     }
     if (idx < 0) die("too many pending RPC calls");
     Slot& sl = g_slots[idx];
-    uint32_t id = (tid << SHLIBS_TID_SHIFT) | ((uint32_t)idx + 1);
+    uint32_t id = (tid << SHIM_TID_SHIFT) | ((uint32_t)idx + 1);
     send_frame(SH_FRAME_CALL, fn, id, args.data(), args.size());
     uint32_t st = sl.state.load(std::memory_order_acquire);
     if (st != 2) {
@@ -736,8 +736,8 @@ void call(uint32_t fn, const Buf& args, Buf& reply) {
     sl.reply.b.clear();
     sl.state.store(0, std::memory_order_release);
     if (prof_t0) {
-        uint64_t prof_t1 = shlibs_prof_now_ns();
-        shlibs_prof_record(prof_t1, prof_t1 - prof_t0, 1, fn, tid,
+        uint64_t prof_t1 = shim_prof_now_ns();
+        shim_prof_record(prof_t1, prof_t1 - prof_t0, 1, fn, tid,
                            (uint32_t)args.size(), (uint32_t)reply.b.size());
     }
 }
@@ -759,14 +759,14 @@ void send_cbreply(uint32_t call_id, const Buf& payload) {
     send_frame(SH_FRAME_CBREPLY, 0, call_id, payload.data(), payload.size());
 }
 
-} // namespace shlibs
+} // namespace shim
 
-extern "C" void sdrpp_shlibs_client_init(void) {
+extern "C" void sdrpp_shim_client_init(void) {
     if (g_inited) return;
     if (!g_my_tid) g_my_tid = g_next_tid.fetch_add(1, std::memory_order_relaxed);
     signal(SIGPIPE, SIG_IGN);
     spawn_and_connect();
-    shlibs_prof_open(".cli");
+    shim_prof_open(".cli");
     std::thread(server_watch_loop).detach();
     handshake();
     g_inited = true;
@@ -775,16 +775,16 @@ extern "C" void sdrpp_shlibs_client_init(void) {
     std::thread(callback_thread).detach();
 }
 
-extern "C" const char* sdrpp_shlibs_check(const char* const* deps) {
+extern "C" const char* sdrpp_shim_check(const char* const* deps) {
     if (!g_inited) {
         // Asking before init: treat as missing so the module gate refuses.
-        return "shlibs client not initialised";
+        return "shim client not initialised";
     }
     std::string missing;
     if (deps) {
         for (int i = 0; deps[i]; i++) {
             bool loaded = false;
-            for (int k = 0; k < LIB_COUNT; k++) {
+            for (int k = 0; k < SHIM_LIB_COUNT; k++) {
                 if (g_libs[k].name == deps[i]) {
                     loaded = g_libs[k].loaded;
                     break;
@@ -805,7 +805,7 @@ extern "C" const char* sdrpp_shlibs_check(const char* const* deps) {
     return g_last_missing;
 }
 
-namespace shlibs {
+namespace shim {
 
 void drain_main_callbacks() {
     static thread_local bool draining = false;
@@ -834,4 +834,4 @@ void drain_main_callbacks() {
     draining = false;
 }
 
-} // namespace shlibs
+} // namespace shim

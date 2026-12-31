@@ -1,5 +1,5 @@
-// Wire protocol shared by the shlibs client (compiled into SDR++) and the
-// shlibs server (the separate process that dlopens the real libraries).
+// Wire protocol shared by the shim client (compiled into SDR++) and the
+// shim server (the separate process that dlopens the real libraries).
 //
 // All integers travel in native byte order. The hello packet carries the
 // server's endian probe; the handshake refuses a client whose byte order does
@@ -14,9 +14,9 @@
 #include <string>
 #include <vector>
 
-#define SHLIBS_MAGIC 0x53484C42u   /* "BHL S" */
-#define SHLIBS_VERSION 1u
-#define SHLIBS_ENDIAN_PROBE 0x01020304u
+#define SHIM_MAGIC 0x53484C42u   /* "BHL S" */
+#define SHIM_VERSION 1u
+#define SHIM_ENDIAN_PROBE 0x01020304u
 
 /* frame kinds */
 #define SH_FRAME_CALL 0u
@@ -25,48 +25,48 @@
 #define SH_FRAME_CBREPLY 3u
 
 /* libraries, in the order of the server's hard-coded dependency table */
-enum ShlibLib {
-    LIB_AIRSPY = 0,
-    LIB_AIRSPYHF = 1,
-    LIB_HACKRF = 2,
-    LIB_RTLSDR = 3,
-    LIB_LIBUSB = 4,
-    LIB_PORTAUDIO = 5,
-    LIB_RTAUDIO = 6,
-    LIB_VOLK = 7,
-    LIB_FFTW3F = 8,
-    LIB_ZSTD = 9,
-    LIB_GLFW = 10,
-    LIB_OPENGL = 11,
-    LIB_VDSP = 12,
-    LIB_PLATFORM = 13,
-    LIB_COREAUDIO = 14,
-    LIB_COUNT = 15
+enum ShimLib {
+    SHIM_LIB_AIRSPY = 0,
+    SHIM_LIB_AIRSPYHF = 1,
+    SHIM_LIB_HACKRF = 2,
+    SHIM_LIB_RTLSDR = 3,
+    SHIM_LIB_LIBUSB = 4,
+    SHIM_LIB_PORTAUDIO = 5,
+    SHIM_LIB_RTAUDIO = 6,
+    SHIM_LIB_VOLK = 7,
+    SHIM_LIB_FFTW3F = 8,
+    SHIM_LIB_ZSTD = 9,
+    SHIM_LIB_GLFW = 10,
+    SHIM_LIB_OPENGL = 11,
+    SHIM_LIB_VDSP = 12,
+    SHIM_LIB_PLATFORM = 13,
+    SHIM_LIB_COREAUDIO = 14,
+    SHIM_LIB_COUNT = 15
 };
 
-static inline const char* shlibs_lib_name(int lib) {
+static inline const char* shim_lib_name(int lib) {
     switch (lib) {
-    case LIB_AIRSPY: return "airspy";
-    case LIB_AIRSPYHF: return "airspyhf";
-    case LIB_HACKRF: return "hackrf";
-    case LIB_RTLSDR: return "rtlsdr";
-    case LIB_LIBUSB: return "libusb-1.0";
-    case LIB_PORTAUDIO: return "portaudio";
-    case LIB_RTAUDIO: return "rtaudio";
-    case LIB_VOLK: return "volk";
-    case LIB_FFTW3F: return "fftw3f";
-    case LIB_ZSTD: return "zstd";
-    case LIB_GLFW: return "glfw";
-    case LIB_OPENGL: return "opengl";
-    case LIB_VDSP: return "vdsp";
-    case LIB_PLATFORM: return "platform";
-    case LIB_COREAUDIO: return "coreaudio";
+    case SHIM_LIB_AIRSPY: return "airspy";
+    case SHIM_LIB_AIRSPYHF: return "airspyhf";
+    case SHIM_LIB_HACKRF: return "hackrf";
+    case SHIM_LIB_RTLSDR: return "rtlsdr";
+    case SHIM_LIB_LIBUSB: return "libusb-1.0";
+    case SHIM_LIB_PORTAUDIO: return "portaudio";
+    case SHIM_LIB_RTAUDIO: return "rtaudio";
+    case SHIM_LIB_VOLK: return "volk";
+    case SHIM_LIB_FFTW3F: return "fftw3f";
+    case SHIM_LIB_ZSTD: return "zstd";
+    case SHIM_LIB_GLFW: return "glfw";
+    case SHIM_LIB_OPENGL: return "opengl";
+    case SHIM_LIB_VDSP: return "vdsp";
+    case SHIM_LIB_PLATFORM: return "platform";
+    case SHIM_LIB_COREAUDIO: return "coreaudio";
     default: return "?";
     }
 }
 
 /* callback kinds */
-enum ShlibCbKind {
+enum ShimCbKind {
     CB_AIRSPY = 1,
     CB_AIRSPYHF = 2,
     CB_HACKRF = 3,
@@ -88,7 +88,7 @@ enum ShlibCbKind {
     CB_COREAUDIO = 19,
 };
 
-#define SHLIB_FN(lib, idx) (((uint32_t)(lib) << 16) | (uint32_t)(idx))
+#define SHIM_FN(lib, idx) (((uint32_t)(lib) << 16) | (uint32_t)(idx))
 
 struct FrameHdr {
     uint32_t len;     /* payload bytes after this header */
@@ -98,10 +98,10 @@ struct FrameHdr {
 };
 
 // Request ids carry the client thread id in the high bits and the pending
-// slot index (1..SHLIBS_SLOT_MASK) in the low bits.
-#define SHLIBS_SLOT_BITS 9
-#define SHLIBS_SLOT_MASK ((1u << SHLIBS_SLOT_BITS) - 1u)
-#define SHLIBS_TID_SHIFT SHLIBS_SLOT_BITS
+// slot index (1..SHIM_SLOT_MASK) in the low bits.
+#define SHIM_SLOT_BITS 9
+#define SHIM_SLOT_MASK ((1u << SHIM_SLOT_BITS) - 1u)
+#define SHIM_TID_SHIFT SHIM_SLOT_BITS
 
 struct Buf {
     std::vector<uint8_t> b;
@@ -138,7 +138,7 @@ struct BufRd {
 
     void need(size_t n) {
         if (off + n > len) {
-            fprintf(stderr, "[shlibs] protocol: short payload (need %zu at %zu of %zu)\n", n, off, len);
+            fprintf(stderr, "[shim] protocol: short payload (need %zu at %zu of %zu)\n", n, off, len);
             abort();
         }
     }

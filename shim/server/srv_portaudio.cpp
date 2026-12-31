@@ -1,5 +1,5 @@
 // Server-side PortAudio.
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 #include <map>
 #include <mutex>
@@ -282,4 +282,4 @@ static void handle(uint32_t fn, BufRd& in, Buf& out) {
     }
 }
 
-const SvrLib srv_lib_portaudio = {LIB_PORTAUDIO, load, handle};
+const SvrLib srv_lib_portaudio = {SHIM_LIB_PORTAUDIO, load, handle};

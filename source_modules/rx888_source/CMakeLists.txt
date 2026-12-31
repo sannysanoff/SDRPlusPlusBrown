@@ -11,13 +11,7 @@ if (MSVC)
     target_link_directories(rx888_source PRIVATE "C:/Program Files/PothosSDR/lib")
     target_link_libraries(rx888_source PRIVATE libusb-1.0)
 else (MSVC)
-    find_package(PkgConfig)
-
-    pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
-
-    target_include_directories(rx888_source PRIVATE ${LIBUSB_INCLUDE_DIRS})
-    target_link_directories(rx888_source PRIVATE ${LIBUSB_LIBRARY_DIRS})
-    target_link_libraries(rx888_source PRIVATE ${LIBUSB_LIBRARIES})
+    sdrpp_module_pkg(rx888_source libusb-1.0 libusb-1.0)
 endif ()
 
 # The FX3 firmware image, and the licence of the project it comes from

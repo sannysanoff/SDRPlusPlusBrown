@@ -9,14 +9,6 @@ if (MSVC)
     find_package(portaudio CONFIG REQUIRED)
     target_link_libraries(new_portaudio_sink PRIVATE portaudio)
 else (MSVC)
-    find_package(PkgConfig)
-
-    pkg_check_modules(PORTAUDIO REQUIRED portaudio-2.0)
-
-    target_include_directories(new_portaudio_sink PRIVATE ${PORTAUDIO_INCLUDE_DIRS})
-
-    target_link_directories(new_portaudio_sink PRIVATE ${PORTAUDIO_LIBRARY_DIRS})
-
-    target_link_libraries(new_portaudio_sink PRIVATE ${PORTAUDIO_LIBRARIES})
+    sdrpp_module_pkg(new_portaudio_sink portaudio portaudio-2.0)
 
 endif (MSVC)

@@ -1,7 +1,7 @@
 // Client-side callback decoding: turns a server callback frame back into the
 // original library callback invocation.
-#include "../shlibs_proto.h"
-#include "shlibs_client_internal.h"
+#include "../shim_proto.h"
+#include "shim_client_internal.h"
 #include <airspy.h>
 #include <airspyhf.h>
 #include <hackrf.h>
@@ -12,15 +12,15 @@
 #include <string>
 #include <vector>
 #include "RtAudio.h"
-#ifdef SDRPP_FTLC
+#ifdef SDRPP_SHIM
 #include <AudioToolbox/AudioToolbox.h>
 #endif
 
-namespace shlibs {
+namespace shim {
 void rtaudio_error(uint64_t handle, int type, const char* text);
 }
 
-namespace shlibs {
+namespace shim {
 
 void cb_handle(uint32_t cb_id, int kind, void* fn, void* ctx, BufRd& in, Buf& reply) {
     switch (kind) {
@@ -201,7 +201,7 @@ void cb_handle(uint32_t cb_id, int kind, void* fn, void* ctx, BufRd& in, Buf& re
         if (fn) ((void(*)(void*, int))fn)((void*)(uintptr_t)m, ev);
         break;
     }
-#ifdef SDRPP_FTLC
+#ifdef SDRPP_SHIM
     case CB_COREAUDIO: {
         uint32_t actionFlags = in.get<uint32_t>();
         uint32_t tsLen = in.get<uint32_t>();
@@ -260,4 +260,4 @@ void cb_handle(uint32_t cb_id, int kind, void* fn, void* ctx, BufRd& in, Buf& re
     }
 }
 
-} // namespace shlibs
+} // namespace shim

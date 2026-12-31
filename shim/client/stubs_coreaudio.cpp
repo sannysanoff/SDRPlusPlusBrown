@@ -1,9 +1,9 @@
 // CoreAudio / AudioToolbox client stubs: device enumeration and AudioUnit
 // calls are forwarded to the shim server; audio render/input callbacks arrive
 // back through the generic callback channel (CB_COREAUDIO).
-#include "../shlibs_proto.h"
-#include "../shlibs_ids.h"
-#include "shlibs_client_internal.h"
+#include "../shim_proto.h"
+#include "../shim_ids.h"
+#include "shim_client_internal.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <string.h>
 #include <string>
@@ -15,7 +15,7 @@ uint64_t H(const void* p) { return (uint64_t)(uintptr_t)p; }
 void* P(uint64_t v) { return (void*)(uintptr_t)v; }
 
 void rpc(uint32_t fn, Buf& a, Buf& r) {
-    shlibs::call(fn, a, r);
+    shim::call(fn, a, r);
 }
 
 bool is_cfstring_selector(UInt32 sel) {
@@ -24,7 +24,7 @@ bool is_cfstring_selector(UInt32 sel) {
 
 } // namespace
 
-struct __shlibs_cfstring {
+struct __shim_cfstring {
     std::string s;
 };
 
@@ -94,7 +94,7 @@ extern "C" OSStatus AudioObjectGetPropertyData(AudioObjectID inObjectID,
     if (st == noErr) {
         if (is_cfstring_selector(addr.mSelector)) {
             std::string s((const char*)data.data(), dataLen);
-            CFStringRef cf = new __shlibs_cfstring{s};
+            CFStringRef cf = new __shim_cfstring{s};
             if (outData && ioDataSize && *ioDataSize >= sizeof(CFStringRef)) {
                 *(CFStringRef*)outData = cf;
             }
@@ -163,7 +163,7 @@ extern "C" OSStatus AudioUnitSetProperty(AudioUnit inUnit,
     if (cbProp) {
         AURenderCallbackStruct cbs;
         memcpy(&cbs, inData, sizeof(cbs));
-        uint32_t cbId = shlibs::cb_alloc(CB_COREAUDIO, (void*)cbs.inputProc, cbs.inputProcRefCon);
+        uint32_t cbId = shim::cb_alloc(CB_COREAUDIO, (void*)cbs.inputProc, cbs.inputProcRefCon);
         a.put<uint8_t>(1);
         a.put<uint32_t>(cbId);
     }

@@ -1,5 +1,5 @@
 // glfw server handler: calls the real libglfw on the server's main thread.
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 #include <GLFW/glfw3.h>
 #include <stdint.h>
@@ -343,4 +343,4 @@ void srv_glfw_handle(uint32_t fn, BufRd& in, Buf& out) {
 
 static bool _load_wrap(void* h) { return srv_glfw_load(h); }
 static void _handle_wrap(uint32_t fn, BufRd& in, Buf& out) { srv_glfw_handle(fn, in, out); }
-const SvrLib srv_lib_glfw = { LIB_GLFW, _load_wrap, _handle_wrap };
+const SvrLib srv_lib_glfw = { SHIM_LIB_GLFW, _load_wrap, _handle_wrap };

@@ -3,7 +3,14 @@ project(hl2_source)
 
 file(GLOB SRC "src/*.cpp" "src/*.h" "src/*.c")
 
-add_library(hl2_source SHARED ${SRC})
+if (SDRPP_STATIC_MODULES)
+    add_library(hl2_source OBJECT ${SRC})
+else ()
+    add_library(hl2_source SHARED ${SRC})
+endif ()
+if (SDRPP_STATIC_MODULES OR SDRPP_SHIM)
+    sdrpp_shim_configure_module(hl2_source)
+endif ()
 target_link_libraries(hl2_source PRIVATE sdrpp_core)
 set_target_properties(hl2_source PROPERTIES PREFIX "")
 
@@ -41,4 +48,6 @@ else (MSVC)
 endif ()
 
 # Install directives
-install(TARGETS hl2_source DESTINATION lib/sdrpp/plugins)
+if (NOT SDRPP_STATIC_MODULES)
+    install(TARGETS hl2_source DESTINATION lib/sdrpp/plugins)
+endif ()

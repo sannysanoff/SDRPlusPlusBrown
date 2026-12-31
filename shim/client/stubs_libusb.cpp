@@ -1,7 +1,7 @@
 // Client-side libusb stub.
-#include "../shlibs_proto.h"
-#include "../shlibs_ids.h"
-#include "shlibs_client_internal.h"
+#include "../shim_proto.h"
+#include "../shim_ids.h"
+#include "shim_client_internal.h"
 #include <chrono>
 #include <condition_variable>
 #include <libusb.h>
@@ -33,7 +33,7 @@ uint32_t xfer_id_for(void* t, bool create) {
 }
 } // namespace
 
-namespace shlibs {
+namespace shim {
 void libusb_complete(uint32_t cb_id, void* transfer_ptr, int status, int actual_length, const uint8_t* data, size_t len) {
     libusb_transfer* t = (libusb_transfer*)transfer_ptr;
     t->status = (enum libusb_transfer_status)status;
@@ -50,12 +50,12 @@ void libusb_complete(uint32_t cb_id, void* transfer_ptr, int status, int actual_
     }
     g_ev_cv.notify_all();
 }
-} // namespace shlibs
+} // namespace shim
 
 extern "C" int libusb_init(libusb_context** ctx) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     Buf a, r;
-    shlibs::call(FN_LIBUSB_INIT, a, r);
+    shim::call(FN_LIBUSB_INIT, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     uint64_t h = rd.get<uint64_t>();
@@ -64,17 +64,17 @@ extern "C" int libusb_init(libusb_context** ctx) {
 }
 
 extern "C" void libusb_exit(libusb_context* ctx) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return;
     Buf a, r;
     a.put<uint64_t>(H(ctx));
-    shlibs::call(FN_LIBUSB_EXIT, a, r);
+    shim::call(FN_LIBUSB_EXIT, a, r);
 }
 
 extern "C" ssize_t libusb_get_device_list(libusb_context* ctx, libusb_device*** list) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     Buf a, r;
     a.put<uint64_t>(H(ctx));
-    shlibs::call(FN_LIBUSB_GET_DEVICE_LIST, a, r);
+    shim::call(FN_LIBUSB_GET_DEVICE_LIST, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     uint32_t n = rd.get<uint32_t>();
@@ -94,10 +94,10 @@ extern "C" void libusb_free_device_list(libusb_device** list, int unref_devices)
 }
 
 extern "C" int libusb_get_device_descriptor(libusb_device* dev, struct libusb_device_descriptor* desc) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     Buf a, r;
     a.put<uint64_t>(H(dev));
-    shlibs::call(FN_LIBUSB_GET_DEVICE_DESCRIPTOR, a, r);
+    shim::call(FN_LIBUSB_GET_DEVICE_DESCRIPTOR, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     if (ret == 0 && desc) rd.get_bytes(desc, sizeof(*desc));
@@ -105,10 +105,10 @@ extern "C" int libusb_get_device_descriptor(libusb_device* dev, struct libusb_de
 }
 
 extern "C" int libusb_open(libusb_device* dev, libusb_device_handle** handle) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     Buf a, r;
     a.put<uint64_t>(H(dev));
-    shlibs::call(FN_LIBUSB_OPEN, a, r);
+    shim::call(FN_LIBUSB_OPEN, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     uint64_t h = rd.get<uint64_t>();
@@ -117,19 +117,19 @@ extern "C" int libusb_open(libusb_device* dev, libusb_device_handle** handle) {
 }
 
 extern "C" void libusb_close(libusb_device_handle* handle) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return;
     Buf a, r;
     a.put<uint64_t>(H(handle));
-    shlibs::call(FN_LIBUSB_CLOSE, a, r);
+    shim::call(FN_LIBUSB_CLOSE, a, r);
 }
 
 #define LIVUSB_IFACE(fn, id)                                                             \
     extern "C" int fn(libusb_device_handle* dev, int iface) {                            \
-        if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;                      \
+        if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;                      \
         Buf a, r;                                                                        \
         a.put<uint64_t>(H(dev));                                                         \
         a.put<int32_t>(iface);                                                           \
-        shlibs::call(id, a, r);                                                          \
+        shim::call(id, a, r);                                                          \
         BufRd rd(r.data(), r.size());                                                    \
         return rd.get<int32_t>();                                                        \
     }
@@ -140,39 +140,39 @@ LIVUSB_IFACE(libusb_kernel_driver_active, FN_LIBUSB_KERNEL_DRIVER_ACTIVE)
 LIVUSB_IFACE(libusb_detach_kernel_driver, FN_LIBUSB_DETACH_KERNEL_DRIVER)
 
 extern "C" uint8_t libusb_get_bus_number(libusb_device* dev) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return 0;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return 0;
     Buf a, r;
     a.put<uint64_t>(H(dev));
-    shlibs::call(FN_LIBUSB_GET_BUS_NUMBER, a, r);
+    shim::call(FN_LIBUSB_GET_BUS_NUMBER, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<uint8_t>();
 }
 
 extern "C" uint8_t libusb_get_device_address(libusb_device* dev) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return 0;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return 0;
     Buf a, r;
     a.put<uint64_t>(H(dev));
-    shlibs::call(FN_LIBUSB_GET_DEVICE_ADDRESS, a, r);
+    shim::call(FN_LIBUSB_GET_DEVICE_ADDRESS, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<uint8_t>();
 }
 
 extern "C" int libusb_get_device_speed(libusb_device* dev) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_SPEED_UNKNOWN;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_SPEED_UNKNOWN;
     Buf a, r;
     a.put<uint64_t>(H(dev));
-    shlibs::call(FN_LIBUSB_GET_DEVICE_SPEED, a, r);
+    shim::call(FN_LIBUSB_GET_DEVICE_SPEED, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" int libusb_get_string_descriptor_ascii(libusb_device_handle* dev, uint8_t desc_index, unsigned char* data, int length) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     Buf a, r;
     a.put<uint64_t>(H(dev));
     a.put<uint8_t>(desc_index);
     a.put<int32_t>(length);
-    shlibs::call(FN_LIBUSB_GET_STRING_DESCRIPTOR_ASCII, a, r);
+    shim::call(FN_LIBUSB_GET_STRING_DESCRIPTOR_ASCII, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     uint32_t n = rd.get<uint32_t>();
@@ -191,7 +191,7 @@ extern "C" int libusb_get_string_descriptor_ascii(libusb_device_handle* dev, uin
 
 extern "C" int libusb_control_transfer(libusb_device_handle* dev, uint8_t request_type, uint8_t bRequest, uint16_t wValue, uint16_t wIndex,
                                         unsigned char* data, uint16_t wLength, unsigned int timeout) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     bool in = (request_type & LIBUSB_ENDPOINT_IN) != 0;
     Buf a, r;
     a.put<uint64_t>(H(dev));
@@ -202,7 +202,7 @@ extern "C" int libusb_control_transfer(libusb_device_handle* dev, uint8_t reques
     a.put<uint16_t>(wLength);
     a.put<uint32_t>(timeout);
     if (!in && data && wLength) a.put_bytes(data, wLength);
-    shlibs::call(FN_LIBUSB_CONTROL_TRANSFER, a, r);
+    shim::call(FN_LIBUSB_CONTROL_TRANSFER, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     uint32_t n = rd.get<uint32_t>();
@@ -238,10 +238,10 @@ static void free_config(libusb_config_descriptor* cfg) {
 }
 
 extern "C" int libusb_get_active_config_descriptor(libusb_device* dev, struct libusb_config_descriptor** config) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     Buf a, r;
     a.put<uint64_t>(H(dev));
-    shlibs::call(FN_LIBUSB_GET_ACTIVE_CONFIG_DESCRIPTOR, a, r);
+    shim::call(FN_LIBUSB_GET_ACTIVE_CONFIG_DESCRIPTOR, a, r);
     BufRd rd(r.data(), r.size());
     int32_t ret = rd.get<int32_t>();
     if (ret != 0) {
@@ -300,7 +300,7 @@ extern "C" void libusb_free_config_descriptor(struct libusb_config_descriptor* c
 }
 
 extern "C" struct libusb_transfer* libusb_alloc_transfer(int iso_packets) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return nullptr;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return nullptr;
     if (iso_packets < 0) return nullptr;
     size_t sz = sizeof(struct libusb_transfer) + (size_t)iso_packets * sizeof(struct libusb_iso_packet_descriptor);
     struct libusb_transfer* t = (struct libusb_transfer*)calloc(1, sz);
@@ -318,9 +318,9 @@ extern "C" void libusb_free_transfer(struct libusb_transfer* transfer) {
 }
 
 extern "C" int libusb_submit_transfer(struct libusb_transfer* t) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     uint32_t xid = xfer_id_for(t, true);
-    uint32_t cb = shlibs::cb_alloc(CB_LIBUSB_XFER, (void*)t, nullptr);
+    uint32_t cb = shim::cb_alloc(CB_LIBUSB_XFER, (void*)t, nullptr);
     bool in = (t->endpoint & LIBUSB_ENDPOINT_IN) != 0;
     Buf a, r;
     a.put<uint32_t>(xid);
@@ -332,22 +332,22 @@ extern "C" int libusb_submit_transfer(struct libusb_transfer* t) {
     a.put<uint32_t>(t->timeout);
     a.put<int32_t>(t->length);
     if (!in && t->buffer && t->length > 0) a.put_bytes(t->buffer, (size_t)t->length);
-    shlibs::call(FN_LIBUSB_SUBMIT_TRANSFER, a, r);
+    shim::call(FN_LIBUSB_SUBMIT_TRANSFER, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" int libusb_cancel_transfer(struct libusb_transfer* t) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     Buf a, r;
     a.put<uint32_t>(xfer_id_for(t, false));
-    shlibs::call(FN_LIBUSB_CANCEL_TRANSFER, a, r);
+    shim::call(FN_LIBUSB_CANCEL_TRANSFER, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" int libusb_handle_events_timeout_completed(libusb_context* ctx, struct timeval* tv, int* completed) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return LIBUSB_ERROR_OTHER;
     (void)ctx;
     (void)completed;
     std::unique_lock<std::mutex> lk(g_ev_mu);
@@ -363,19 +363,19 @@ extern "C" int libusb_handle_events_timeout_completed(libusb_context* ctx, struc
 }
 
 extern "C" void libusb_interrupt_event_handler(libusb_context* ctx) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return;
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return;
     Buf a, r;
     a.put<uint64_t>(H(ctx));
-    shlibs::call(FN_LIBUSB_INTERRUPT_EVENT_HANDLER, a, r);
+    shim::call(FN_LIBUSB_INTERRUPT_EVENT_HANDLER, a, r);
 }
 
 static thread_local char g_errname[128];
 
 extern "C" const char* libusb_error_name(int errcode) {
-    if (!shlibs::lib_ok(LIB_LIBUSB)) return "";
+    if (!shim::lib_ok(SHIM_LIB_LIBUSB)) return "";
     Buf a, r;
     a.put<int32_t>(errcode);
-    shlibs::call(FN_LIBUSB_ERROR_NAME, a, r);
+    shim::call(FN_LIBUSB_ERROR_NAME, a, r);
     BufRd rd(r.data(), r.size());
     std::string s = rd.get_str();
     snprintf(g_errname, sizeof(g_errname), "%s", s.c_str());

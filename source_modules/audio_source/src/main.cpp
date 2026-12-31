@@ -20,7 +20,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 struct DeviceInfo {
     RtAudio::DeviceInfo info;
@@ -314,7 +314,7 @@ MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     return new AudioSourceModule(name);
 }
 
-MOD_EXPORT void _DELETE_INSTANCE_(ModuleManager::Instance* instance) {
+MOD_EXPORT void _DELETE_INSTANCE_(void* instance) {
     delete (AudioSourceModule*)instance;
 }
 

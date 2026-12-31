@@ -3,7 +3,14 @@ project(tci_server)
 
 file(GLOB SRC "src/*.cpp")
 
-add_library(tci_server SHARED ${SRC})
+if (SDRPP_STATIC_MODULES)
+    add_library(tci_server OBJECT ${SRC})
+else ()
+    add_library(tci_server SHARED ${SRC})
+endif ()
+if (SDRPP_STATIC_MODULES OR SDRPP_SHIM)
+    sdrpp_shim_configure_module(tci_server)
+endif ()
 target_link_libraries(tci_server PRIVATE sdrpp_core)
 set_target_properties(tci_server PROPERTIES PREFIX "")
 
@@ -21,4 +28,6 @@ else ()
 endif ()
 
 # Install directives
-install(TARGETS tci_server DESTINATION lib/sdrpp/plugins)
+if (NOT SDRPP_STATIC_MODULES)
+    install(TARGETS tci_server DESTINATION lib/sdrpp/plugins)
+endif ()

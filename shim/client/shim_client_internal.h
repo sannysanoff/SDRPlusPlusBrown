@@ -1,9 +1,9 @@
 // Internal client-side runtime API used by the generated library stubs.
 #pragma once
 
-#include "../shlibs_proto.h"
+#include "../shim_proto.h"
 
-namespace shlibs {
+namespace shim {
 
 bool lib_ok(int lib);
 
@@ -31,4 +31,4 @@ void drain_main_callbacks();
 // rtAudio error callback hook (rtaudio_client.cpp).
 void rtaudio_error(uint64_t handle, int type, const char* text);
 
-} // namespace shlibs
+} // namespace shim

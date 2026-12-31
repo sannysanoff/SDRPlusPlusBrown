@@ -28,7 +28,7 @@
 #include <chrono>
 #include "./demod.h"
 
-ConfigManager config;
+static ConfigManager config;
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 

@@ -1,6 +1,6 @@
-// Client-side RtAudio header used in shlibs mode. The class mirrors the public
+// Client-side RtAudio header used in shim mode. The class mirrors the public
 // RtAudio 6.0 API used by the audio modules; the methods are implemented in
-// rtaudio_client.cpp as calls to the shlibs server.
+// rtaudio_client.cpp as calls to the shim server.
 #pragma once
 
 #include <cstdint>
@@ -117,7 +117,7 @@ public:
     void setErrorCallback(RtAudioErrorCallback errorCallback);
 
     // Internal: invoked by the client callback dispatcher.
-    void _shlibs_error(int type, const std::string& text);
+    void _shim_error(int type, const std::string& text);
 
 private:
     uint64_t handle_ = 0;

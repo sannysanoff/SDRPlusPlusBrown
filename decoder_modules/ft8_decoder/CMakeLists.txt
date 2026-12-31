@@ -6,7 +6,14 @@ file(GLOB_RECURSE SRC "src/*.cpp" "src/*.c" ../../misc_modules/recorder/src/wav.
 list(FILTER SRC EXCLUDE REGEX "sdrpp_ft8_mshv_main.cpp")
 #list(FILTER SRC EXCLUDE REGEX "ft8_etc/*" )
 
-add_library(ft8_decoder SHARED ${SRC})
+if (SDRPP_STATIC_MODULES)
+    add_library(ft8_decoder OBJECT ${SRC})
+else ()
+    add_library(ft8_decoder SHARED ${SRC})
+endif ()
+if (SDRPP_STATIC_MODULES OR SDRPP_SHIM)
+    sdrpp_shim_configure_module(ft8_decoder)
+endif ()
 target_link_libraries(ft8_decoder PRIVATE sdrpp_core)
 set_target_properties(ft8_decoder PROPERTIES PREFIX "")
 if (ANDROID)
@@ -24,7 +31,9 @@ else ()
 endif ()
 
 # Install directives
-install(TARGETS ft8_decoder DESTINATION lib/sdrpp/plugins)
+if (NOT SDRPP_STATIC_MODULES)
+    install(TARGETS ft8_decoder DESTINATION lib/sdrpp/plugins)
+endif ()
 
 if (NEVER)
 

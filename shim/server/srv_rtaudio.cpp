@@ -2,7 +2,7 @@
 // RtAudio 6.0 header and calls it directly; the linker resolves the symbols
 // lazily from the dlopen'd librtaudio (RTLD_GLOBAL), which is loaded before
 // any RtAudio entry point is reached.
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 #include <map>
 #include <mutex>
@@ -283,4 +283,4 @@ void handle(uint32_t fn, BufRd& in, Buf& out) {
 
 } // namespace
 
-const SvrLib srv_lib_rtaudio = {LIB_RTAUDIO, load, handle};
+const SvrLib srv_lib_rtaudio = {SHIM_LIB_RTAUDIO, load, handle};

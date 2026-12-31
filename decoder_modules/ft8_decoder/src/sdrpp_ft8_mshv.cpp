@@ -35,7 +35,7 @@ namespace ft8 {
     enum {
         DMS_FT8 = 11,
         DMS_FT4 = 13
-    } DecoderMSMode;
+    };
 
 
     // input stereo samples, nsamples (number of pairs of float)

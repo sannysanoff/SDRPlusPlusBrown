@@ -21,7 +21,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 class HermesSourceModule : public ModuleManager::Instance {
 public:
@@ -282,7 +282,7 @@ MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     return new HermesSourceModule(name);
 }
 
-MOD_EXPORT void _DELETE_INSTANCE_(ModuleManager::Instance* instance) {
+MOD_EXPORT void _DELETE_INSTANCE_(void* instance) {
     delete (HermesSourceModule*)instance;
 }
 

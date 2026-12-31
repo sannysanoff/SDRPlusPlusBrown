@@ -22,13 +22,7 @@ elseif (ANDROID)
             ${SDR_KIT_ROOT}/${ANDROID_ABI}/lib/libairspyhf.so
     )
 else (MSVC)
-    find_package(PkgConfig)
-
-    pkg_check_modules(LIBAIRSPYHF REQUIRED libairspyhf)
-
-    target_include_directories(airspyhf_source PRIVATE ${LIBAIRSPYHF_INCLUDE_DIRS})
-    target_link_directories(airspyhf_source PRIVATE ${LIBAIRSPYHF_LIBRARY_DIRS})
-    target_link_libraries(airspyhf_source PRIVATE ${LIBAIRSPYHF_LIBRARIES})
+    sdrpp_module_pkg(airspyhf_source airspyhf libairspyhf)
 
     # Include it because for some reason pkgconfig doesn't look here?
     if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")

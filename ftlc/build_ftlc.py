@@ -8,12 +8,12 @@ built with clang by CMake (it dlopens the real libraries).
 """
 import glob, json, os, shlex, subprocess, sys, concurrent.futures
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(REPO, 'build_ftlc')
 OUT = os.path.join(REPO, 'build_ftlc_ftlc')
 
-SKIP_DIRS = ('/shlibs/server/',)
-FTLC_INC = os.path.join(REPO, 'shlibs', 'client', 'ftlc_include')
+SKIP_DIRS = ('/shim/server/',)
+FTLC_INC = os.path.join(REPO, 'ftlc', 'include')
 
 # Extra targets (test runners, CLIs, alternate static libs) that CMake also
 # emits compile commands for but that must not end up in the single image.

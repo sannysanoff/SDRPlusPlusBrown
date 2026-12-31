@@ -42,7 +42,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 #define OSA103_MAX_TX_FRAME 4096

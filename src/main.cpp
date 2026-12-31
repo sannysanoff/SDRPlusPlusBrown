@@ -1,4 +1,5 @@
 #include <core.h>
+#include <platform/platform.h>
 
 #ifdef __APPLE__
 extern "C" {
@@ -6,8 +7,8 @@ extern "C" {
 }
 #endif
 
-
 int main(int argc, char* argv[]) {
+    sdrpp_preinit();
 #ifdef __APPLE__
     macosInit();
 #endif

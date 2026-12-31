@@ -22,7 +22,7 @@ SDRPP_MOD_INFO{
 
 #define MAX_SAMPLERATE_COUNT    128
 
-ConfigManager config;
+static ConfigManager config;
 
 class PerseusSourceModule : public ModuleManager::Instance {
 public:
@@ -458,7 +458,7 @@ MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     return new PerseusSourceModule(name);
 }
 
-MOD_EXPORT void _DELETE_INSTANCE_(ModuleManager::Instance* instance) {
+MOD_EXPORT void _DELETE_INSTANCE_(void* instance) {
     delete (PerseusSourceModule*)instance;
 }
 

@@ -1,5 +1,5 @@
 // Server-side rtlsdr.
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 #include <rtl-sdr.h>
 
@@ -192,4 +192,4 @@ static void handle(uint32_t fn, BufRd& in, Buf& out) {
     }
 }
 
-const SvrLib srv_lib_rtlsdr = {LIB_RTLSDR, load, handle};
+const SvrLib srv_lib_rtlsdr = {SHIM_LIB_RTLSDR, load, handle};

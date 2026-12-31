@@ -18,20 +18,20 @@ list(FILTER SRC EXCLUDE REGEX "sdrpp_ft8_mshv_main.cpp" )
 
 # Platform service backends: one implementation per service, chosen here so the
 # callers contain no build-mode branches. core/platform is outside the src glob.
-if (SDRPP_SHLIBS_FTLC)
-    set(PLATFORM_SRC
-        "platform/preinit_shlibs.cpp"
-        "platform/aac_encode_shlibs.cpp"
-        "platform/https_transact_shlibs.cpp"
-        "platform/coreaudio_period_watch_plain.cpp"
+sdrpp_shim_has(platform _shim_platform)
+sdrpp_shim_has(volk _shim_volk)
+set(PLATFORM_SRC "platform/coreaudio_period_watch_plain.cpp")
+if (_shim_platform)
+    list(APPEND PLATFORM_SRC
+        "platform/preinit_shim.cpp"
+        "platform/aac_encode_shim.cpp"
+        "platform/https_transact_shim.cpp"
     )
 else ()
-    set(PLATFORM_SRC
+    list(APPEND PLATFORM_SRC
         "platform/preinit_plain.cpp"
         "platform/aac_encode_plain.cpp"
         "platform/https_transact_plain.cpp"
-        "platform/coreaudio_period_watch_plain.cpp"
-        "platform/volk_dot_batch_local.cpp"
     )
     if (APPLE)
         list(REMOVE_ITEM PLATFORM_SRC
@@ -46,9 +46,12 @@ else ()
         )
     endif ()
 endif ()
+if (NOT _shim_volk)
+    list(APPEND PLATFORM_SRC "platform/volk_dot_batch_local.cpp")
+endif ()
 set(SRC ${SRC} ${PLATFORM_SRC})
 
-# Link inputs collected here; linked once at the end for non-ftlc builds.
+# Link inputs collected here; appended only for libraries not served by the shim.
 set(CORE_LIB_DIRS "")
 set(CORE_LIBS "")
 
@@ -94,29 +97,44 @@ if(BUILD_TESTS)
     set(SRC ${SRC} ../tests/test_utils.cpp)
 endif ()
 
-# Add code to dyn lib (static archive in the shlibs host build)
-if (SDRPP_SHLIBS_HOST)
-    add_library(sdrpp_core STATIC ${SRC} ${BACKEND_SRC} ${SDRPP_SHLIBS_CLIENT_SOURCES})
-    if (SDRPP_SHLIBS_FTLC)
-        target_include_directories(sdrpp_core BEFORE PUBLIC ${SDRPP_SHLIBS_CLIENT_INCLUDE})
-    else ()
-        target_include_directories(sdrpp_core PUBLIC ${SDRPP_SHLIBS_CLIENT_INCLUDE})
-    endif ()
-    target_include_directories(sdrpp_core PRIVATE ${SDRPP_SHLIBS_C_INCLUDE})
-    target_compile_options(sdrpp_core PRIVATE ${SDRPP_SHLIBS_EXTRA_DEFINES})
+# Add code to dyn lib (static archive when all modules live in one image)
+set(CORE_SRC ${SRC} ${BACKEND_SRC})
+if (SDRPP_SHIM)
+    list(APPEND CORE_SRC ${SDRPP_SHIM_CLIENT_SOURCES})
+endif ()
+if (SDRPP_STATIC_MODULES)
+    add_library(sdrpp_core STATIC ${CORE_SRC})
 else ()
-    add_library(sdrpp_core SHARED ${SRC} ${BACKEND_SRC})
+    add_library(sdrpp_core SHARED ${CORE_SRC})
+endif ()
+if (SDRPP_SHIM)
+    if (SDRPP_FTLC)
+        target_include_directories(sdrpp_core BEFORE PUBLIC ${SDRPP_SHIM_CLIENT_INCLUDE})
+    else ()
+        target_include_directories(sdrpp_core PUBLIC ${SDRPP_SHIM_CLIENT_INCLUDE})
+    endif ()
+    target_include_directories(sdrpp_core PRIVATE ${SDRPP_SHIM_C_INCLUDE})
+    target_compile_options(sdrpp_core PRIVATE ${SDRPP_SHIM_EXTRA_DEFINES})
 endif ()
 
 if(APPLE)
-    list(APPEND CORE_LIBS
-        "-framework CoreFoundation"
-        "-framework Accelerate"
-        "-framework Security"
-        "-framework CFNetwork"
-        "-framework AudioToolbox"
-        "-framework CoreAudio"
-    )
+    sdrpp_shim_has(coreaudio _shim_coreaudio)
+    if (NOT _shim_platform)
+        list(APPEND CORE_LIBS
+            "-framework CoreFoundation"
+            "-framework Security"
+            "-framework CFNetwork"
+        )
+    endif ()
+    if (NOT _shim_vdsp)
+        list(APPEND CORE_LIBS "-framework Accelerate")
+    endif ()
+    if (NOT _shim_coreaudio)
+        list(APPEND CORE_LIBS
+            "-framework AudioToolbox"
+            "-framework CoreAudio"
+        )
+    endif ()
 endif()
 
 
@@ -144,8 +162,11 @@ if (OPT_BACKEND_GLFW)
         pkg_check_modules(GLFW3 REQUIRED glfw3)
 
         target_include_directories(sdrpp_core PUBLIC ${GLFW3_INCLUDE_DIRS})
-        list(APPEND CORE_LIB_DIRS ${GLFW3_LIBRARY_DIRS})
-        list(APPEND CORE_LIBS ${GLFW3_LIBRARIES})
+        sdrpp_shim_has(glfw _shim_glfw)
+        if (NOT _shim_glfw)
+            list(APPEND CORE_LIB_DIRS ${GLFW3_LIBRARY_DIRS})
+            list(APPEND CORE_LIBS ${GLFW3_LIBRARIES})
+        endif ()
     endif()
 endif (OPT_BACKEND_GLFW)
 if (OPT_BACKEND_ANDROID)
@@ -157,7 +178,7 @@ endif (OPT_BACKEND_ANDROID)
 if (USE_INTERNAL_LIBCORRECT)
     target_include_directories(sdrpp_core PUBLIC "libcorrect/include")
     set(CORRECT_TARGET_LIBS correct_static)
-    if (SDRPP_SHLIBS_FTLC)
+    if (SDRPP_FTLC)
         set(CORRECT_TARGET_LIBS correct-reed-solomon correct-convolutional)
     endif ()
     target_link_libraries(sdrpp_core PUBLIC ${CORRECT_TARGET_LIBS})
@@ -246,23 +267,32 @@ else()
         ${LIBZSTD_INCLUDE_DIRS}
     )
 
-    list(APPEND CORE_LIB_DIRS
-        ${OPENGL_LIBRARY_DIRS}
-        ${FFTW3_LIBRARY_DIRS}
-        ${FFTW3F_LIBRARY_DIRS}
-        ${GLFW3_LIBRARY_DIRS}
-        ${VOLK_LIBRARY_DIRS}
-        ${LIBZSTD_LIBRARY_DIRS}
-    )
-
-    list(APPEND CORE_LIBS
-        ${OPENGL_LIBRARIES}
-        ${FFTW3_LIBRARIES}
-        ${FFTW3F_LIBRARIES}
-        ${GLFW3_LIBRARIES}
-        ${VOLK_LIBRARIES}
-        ${LIBZSTD_LIBRARIES}
-    )
+    sdrpp_shim_has(opengl _shim_opengl)
+    sdrpp_shim_has(fftw3f _shim_fftw3f)
+    sdrpp_shim_has(glfw _shim_glfw)
+    sdrpp_shim_has(zstd _shim_zstd)
+    if (NOT _shim_opengl)
+        list(APPEND CORE_LIB_DIRS ${OPENGL_LIBRARY_DIRS})
+        list(APPEND CORE_LIBS ${OPENGL_LIBRARIES})
+    endif ()
+    # fftw3f is the only FFTW library used; the double-precision fftw3 link is
+    # kept for parity with the reference build and dropped with it.
+    if (NOT _shim_fftw3f)
+        list(APPEND CORE_LIB_DIRS ${FFTW3_LIBRARY_DIRS} ${FFTW3F_LIBRARY_DIRS})
+        list(APPEND CORE_LIBS ${FFTW3_LIBRARIES} ${FFTW3F_LIBRARIES})
+    endif ()
+    if (NOT _shim_glfw)
+        list(APPEND CORE_LIB_DIRS ${GLFW3_LIBRARY_DIRS})
+        list(APPEND CORE_LIBS ${GLFW3_LIBRARIES})
+    endif ()
+    if (NOT _shim_volk)
+        list(APPEND CORE_LIB_DIRS ${VOLK_LIBRARY_DIRS})
+        list(APPEND CORE_LIBS ${VOLK_LIBRARIES})
+    endif ()
+    if (NOT _shim_zstd)
+        list(APPEND CORE_LIB_DIRS ${LIBZSTD_LIBRARY_DIRS})
+        list(APPEND CORE_LIBS ${LIBZSTD_LIBRARIES})
+    endif ()
 
     if (NOT USE_INTERNAL_LIBCORRECT)
         pkg_check_modules(CORRECT REQUIRED libcorrect)
@@ -277,12 +307,9 @@ else()
 
 endif ()
 
-# The ftlc build serves every non-system library over the shlibs channel, so it
-# links none of the collected system libraries.
-if (NOT SDRPP_SHLIBS_FTLC)
-    target_link_directories(sdrpp_core PUBLIC ${CORE_LIB_DIRS})
-    target_link_libraries(sdrpp_core PUBLIC ${CORE_LIBS})
-endif ()
+# Every non-system library not served by the shim was appended above.
+target_link_directories(sdrpp_core PUBLIC ${CORE_LIB_DIRS})
+target_link_libraries(sdrpp_core PUBLIC ${CORE_LIBS})
 
 set(CORE_FILES ${RUNTIME_OUTPUT_DIRECTORY} PARENT_SCOPE)
 
@@ -290,6 +317,6 @@ set(CORE_FILES ${RUNTIME_OUTPUT_DIRECTORY} PARENT_SCOPE)
 # cmake .. "-DCMAKE_TOOLCHAIN_FILE=C:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake"
 
 # Install directives
-if (NOT SDRPP_SHLIBS_HOST)
+if (NOT SDRPP_STATIC_MODULES)
     install(TARGETS sdrpp_core DESTINATION lib)
 endif ()

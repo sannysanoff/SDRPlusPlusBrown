@@ -24,7 +24,7 @@ SDRPP_MOD_INFO{
 };
 
 
-ConfigManager config;
+static ConfigManager config;
 
 class MPEGADTSSink : SinkManager::Sink {
 public:
@@ -304,7 +304,7 @@ MOD_EXPORT void _INIT_() {
     config.enableAutoSave();
 }
 
-MOD_EXPORT void* _CREATE_INSTANCE_(std::string name) {
+MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     MPEGADTSSinkModule* instance = new MPEGADTSSinkModule(name);
     return instance;
 }

@@ -406,7 +406,7 @@ std::vector<dsp::stereo_t> generateMorseAudio(int sampleRate, int freq, int ditL
     return samples;
 }
 
-ConfigManager config;
+static ConfigManager config;
 
 class ReportsMonitorModule;
 

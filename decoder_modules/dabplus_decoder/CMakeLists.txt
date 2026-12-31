@@ -53,6 +53,19 @@ if (MATH_LIBRARY MATCHES "-NOTFOUND$")
     unset(MATH_LIBRARY CACHE)
 endif()
 
+if (SDRPP_FTLC)
+    # ftlc cannot assemble the ARM64 NEON .S decoders; force mpg123's generic
+    # C sources.
+    set(HAVE_ARCH_IS_X64 FALSE CACHE INTERNAL "" FORCE)
+    set(HAVE_ARCH_IS_X86 FALSE CACHE INTERNAL "" FORCE)
+    set(HAVE_ARCH_IS_ARM32 FALSE CACHE INTERNAL "" FORCE)
+    set(HAVE_ARCH_IS_ARM64 FALSE CACHE INTERNAL "" FORCE)
+    unset(ARCH_IS_X64 CACHE)
+    unset(ARCH_IS_X86 CACHE)
+    unset(ARCH_IS_ARM32 CACHE)
+    unset(ARCH_IS_ARM64 CACHE)
+endif ()
+
 add_subdirectory("${mpg123_stuff_SOURCE_DIR}/ports/cmake" "${CMAKE_CURRENT_BINARY_DIR}/mpg123" EXCLUDE_FROM_ALL)
 
 # ---------------------------------------------------------------------------

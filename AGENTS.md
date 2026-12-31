@@ -241,11 +241,12 @@ endif (OPT_BUILD_<NAME>)
 - Default `ON` when the module has no external dependency and runs on every OS.
 - Default `OFF` when it needs an optional library (`libbladerf`, `libfobos`, ...).
 - Add a platform guard only when needed. Existing examples: `if (NOT ANDROID)` around `sink_modules/portaudio_sink` / the CLI, `if (ANDROID) ... else ()` for `OPT_BUILD_OSA103_SOURCE` (no FTDI D2XX on Android), `elseif(ANDROID)` skip for `misc_modules/tci_server`.
-- The module's own `CMakeLists.txt` must `include(${SDRPP_MODULE_CMAKE})`. That file creates the shared library, sets `PREFIX ""` (so the file is `<name>.so` / `<name>.dll` / `<name>.dylib`) and adds `install(TARGETS <name> DESTINATION lib/sdrpp/plugins)`.
+- The module's own `CMakeLists.txt` must `include(${SDRPP_MODULE_CMAKE})`. That file creates the library (shared plugin, or an OBJECT library under `OPT_STATIC_MODULES`), sets `PREFIX ""` (so the file is `<name>.so` / `<name>.dll` / `<name>.dylib`) and adds `install(TARGETS <name> DESTINATION lib/sdrpp/plugins)` when plugins are built.
+- Resolve library dependencies with `sdrpp_module_pkg(<target> <shim-id> <pkg-config-name>)`, never with a bare `pkg_check_modules` + `target_link_libraries`. The call records the shim id for the module availability gate and links only when that id is not served by the shim. See `Build Axes and the Shim` below.
 
 ### 1a. Load inclusion and default enabled flag (desktop)
 
-Desktop needs no per-module load list. `core/src/gui/main_window.cpp:127-141` scans `modulesDirectory` and loads every file with extension `SDRPP_MOD_EXTENTSION`. The library only has to reach the modules directory (see section 3).
+Desktop needs no per-module load list. `core/src/gui/main_window.cpp:126-136` calls `core::moduleManager.loadModulesFromDirectory` (which scans `modulesDirectory` for files with extension `SDRPP_MOD_EXTENTSION`, or registers the static module image under `OPT_STATIC_MODULES`) and then `loadModulesFromConfig` for extra paths. The library only has to reach the modules directory (see section 3).
 
 Every module instance still needs a default entry in `core/src/core.cpp` `defConfig`:
 
@@ -255,7 +256,7 @@ defConfig["moduleInstances"]["<Instance Name>"]["enabled"] = true;  // or false
 ```
 
 - `enabled = true`: the instance is created and activated at startup.
-- `enabled = false`: the module is loaded and the instance appears in the module list, but it stays switched off. Use this for high-CPU instances (TinyCW decoder, TETRA, Radiosonde) so the user opts in. `main_window.cpp:152-158` creates the instance, then calls `core::moduleManager.disableInstance(name)` when `enabled` is false.
+- `enabled = false`: the module is loaded and the instance appears in the module list, but it stays switched off. Use this for high-CPU instances (TinyCW decoder, TETRA, Radiosonde) so the user opts in. `main_window.cpp:146` creates the instance, then calls `core::moduleManager.disableInstance(name)` when `enabled` is false.
 - Also add a repair block next to the existing ones so installs with an older `config.json` receive the instance; without it the instance never appears on upgrade:
 
 ```cpp
@@ -266,7 +267,7 @@ if (!core::configManager.conf["moduleInstances"].contains("<Instance Name>")) {
 
 ### 2. Android: hardcoded .so list in the module manager
 
-Android cannot enumerate the APK native library directory, so `core/src/core.cpp` keeps a hardcoded list (`#ifdef __ANDROID__`, ~lines 787-825):
+Android cannot enumerate the APK native library directory, so `core/src/core.cpp` keeps a hardcoded list (`#ifdef __ANDROID__`, ~lines 805-838):
 
 ```cpp
 core::configManager.conf["modules"][modCount++] = "<name>.so";
@@ -291,7 +292,7 @@ Use the correct subdirectory for the module kind (`source_modules/`, `sink_modul
 
 ### 4. Other paths to check
 
-- `tests/*.cpp`: auto-globbed (`core/CMakeLists.txt:26`, `BUILD_TESTS=ON`), no wiring needed. Register tests through `tests/test_runner.h` and run with `sdrpp -t <test_name>`.
+- `tests/*.cpp`: auto-globbed (`core/CMakeLists.txt:69`, `BUILD_TESTS=ON`), no wiring needed. Register tests through `tests/test_runner.h` and run with `sdrpp -t <test_name>`.
 - `e2e/test_<module>.py`: auto-discovered by `e2e/e2e_common.py` (`test_*.py` glob), no list to edit.
 - `docs/index.md`: feature list mentions the decoders; add the module if the feature is user visible.
 - `changelog.md`: entry for the new module.
@@ -307,6 +308,133 @@ Use the correct subdirectory for the module kind (`source_modules/`, `sink_modul
 5. `make_windows_package.ps1` and `make_macos_bundle.sh` → verify: the packaged bundle contains `<name>.dll` / `<name>.dylib` under `modules/` / `Contents/Plugins`.
 
 Raise a concern with the user instead of silently skipping a platform: state which platform is dropped, why (hardware/library/API), and what the user loses. Silicon- or OS-specific code inside shared sources must stay behind `#ifdef _WIN32` / `__APPLE__` / `__linux__` (Android also defines `__linux__`), so one source file still builds everywhere.
+
+## Code Layout: Hoist-and-Collapse
+
+Mode of operation for every change that introduces a build mode, platform branch
+or feature flag. Direction: upstream-shape minimalism. The original file keeps its
+shape and gains one unconditional call. Mode-specific code lives in backend files
+picked by the build system.
+
+- **hoist** — move branches and moved bodies out of touched files into backend
+  files chosen at configure time.
+- **collapse** — when one form works in all modes, keep only that form and delete
+  the flag.
+
+Rules:
+
+- Do not add a new-mode `#ifdef` to an original file you touch. Put the decision
+  in the support file that owns it and keep it there.
+- When modes genuinely differ, use one call site with an identical signature plus
+  one implementation file per mode. The build system selects the file. Callers
+  contain no branch.
+- When the mode-specific form also works in the default mode, make it the default
+  form and delete the conditional branch.
+- When one form duplicates an entity that already exists, delete the duplicate
+  instead of guarding it.
+- Prefer one definition over per-mode copies of the same body, including bodies
+  that only differ by inlining.
+- Collect build settings in the shared build helper instead of repeating an `if`
+  block in every target.
+- The diff to original and vendored files should trend net-negative. If a change
+  adds lines to an untouched file without removing a branch, rethink it.
+- Verify the layout: build every mode you touched and add a test that compares the
+  unified path with the previous behavior.
+
+## Build Axes and the Shim
+
+Three options in the root `CMakeLists.txt` are independent axes. No option implies
+another; each combination is a separate configuration (listed at the end of this
+section).
+
+| Option | Define | Meaning |
+|---|---|---|
+| `OPT_STATIC_MODULES` | `SDRPP_STATIC_MODULES` | all modules are objects in the `sdrpp` executable |
+| `OPT_SHIM` | `SDRPP_SHIM` | libraries listed in `SDRPP_SHIM_IDS` are served by the shim server, never linked |
+| `OPT_FTLC` | `SDRPP_FTLC` | ftlc compiler only: substitute headers, no Objective-C, no assembly, no prebuilt archives |
+
+### Where each axis matters
+
+`SDRPP_STATIC_MODULES`
+
+- `sdrpp_module.cmake`: `OBJECT` libraries, no plugin install rule.
+- `shim/module.cmake`: module ABI symbol rename (`<target>_INFO_` etc.), target
+  added to the global `SDRPP_STATIC_MODULES` property.
+- Root `CMakeLists.txt`: generates `shim_gen/registry.cpp`, links module targets
+  into `sdrpp`.
+- `core/CMakeLists.txt`: `sdrpp_core` is a STATIC archive.
+- `core/src/module.cpp`: `loadModulesFromDirectory` and `loadModulesFromConfig`
+  call `shim_register_modules()`.
+
+`SDRPP_SHIM`
+
+- `SDRPP_SHIM_IDS` (cache string, default = the 15 ids in the server table) is the
+  only source of truth. Decide membership with `sdrpp_shim_has(<id> <out>)` from
+  `shim/module.cmake`. Do not add per-id CMake booleans or C++ defines; one
+  `SDRPP_SHIM` define is enough.
+- Linking: `core/CMakeLists.txt` appends a library to `CORE_LIBS` only when its
+  id is not shimmed (opengl, fftw3f, glfw, volk, zstd); Apple frameworks are split
+  per owner (`platform` -> CoreFoundation/Security/CFNetwork, `vdsp` -> Accelerate,
+  `coreaudio` -> AudioToolbox/CoreAudio); `src/macos_init.m` is excluded when
+  `platform` is shimmed.
+- Modules: use `sdrpp_module_pkg(<target> <shim-id> <pkg-config-name>)`. It records
+  the id on the target and links the library only when the id is not shimmed.
+  Use `sdrpp_module_requires(<target> <shim-id>)` for framework-only dependencies.
+  Never call `target_link_libraries` with a library the server hosts.
+- `shim/CMakeLists.txt`: one client stub per shimmed id (`SH_LIB_STUBS`).
+- `core/CMakeLists.txt` platform services: `platform` shimmed selects
+  `core/platform/*_shim.cpp`; otherwise `APPLE` selects `*_macos.cpp`, else
+  `*_plain.cpp`. `volk` shimmed drops `platform/volk_dot_batch_local.cpp`.
+- Root `CMakeLists.txt`: the generated registry emits a per-module availability
+  gate from the `SDRPP_SHIM_DEPS` target property; no hand-kept dependency map.
+- Configure guard: a module that links a hosted library by name fails the
+  configure.
+
+`SDRPP_FTLC`
+
+- `ftlc/include` on the include path (substitute headers for SDK headers).
+- `ftlc/build_ftlc.py`: builds every client TU with ftlc, links the single image.
+- `shim/CMakeLists.txt`: adds `client/stubs_discord.cpp` instead of the
+  Objective-C registrar; no shared libraries are produced or loaded.
+- `core/CMakeLists.txt`: libcorrect per-object targets instead of `correct_static`.
+- `decoder_modules/dabplus_decoder/CMakeLists.txt`: mpg123 generic C instead of
+  NEON `.S`.
+
+### Shim conventions
+
+- The server's hosted table is `enum ShimLib` in `shim/shim_proto.h` plus the
+  `srv_*.cpp` files. `SDRPP_SHIM_IDS`, `shim_lib_name()` and the link-name table
+  `SDRPP_SHIM_LIB_NAMES` in `shim/module.cmake` must use the same id strings
+  (`airspy`, `libusb-1.0`, `fftw3f`, `coreaudio`, ...).
+- Adding a hosted library: id in `ShimLib` and `shim_lib_name()`, function ids in
+  `shim/shim_ids.h`, client stub in `shim/client/`, handler in `shim/server/`,
+  entry in `shim/CMakeLists.txt`, id in the `SDRPP_SHIM_IDS` default, link names
+  in `SDRPP_SHIM_LIB_NAMES`, and `sdrpp_module_pkg`/`sdrpp_module_requires` in the
+  modules that use it.
+- The client is transport-agnostic at the stub level: stubs call `shim::call()`
+  and never touch sockets, shared memory or the server process.
+- Server handlers keep the transport-free signature `handle(uint32_t fn,
+  BufRd& in, Buf& out)` so a different transport (in-process, another IPC) can
+  reuse them.
+- `client/stubs_coreaudio.cpp` replaces the CoreFoundation API and uses the
+  substitute `CoreFoundation` header from `ftlc/include`; it does not compile
+  against the SDK header. A clang build must therefore leave `coreaudio` out of
+  `SDRPP_SHIM_IDS`.
+- `SDRPP_FTLC` must not appear in a module or core source file. If a compiler
+  limitation needs a different implementation, pick a different source file in
+  CMake.
+- `OPT_SHIM` without `OPT_STATIC_MODULES` (shared plugins carrying the shim
+  client) is wired in CMake but has not been built or tested.
+
+### macOS configurations
+
+- Plain: no options. Native macOS platform services, shared plugins.
+- Shim with clang: `-DOPT_STATIC_MODULES=ON -DOPT_SHIM=ON` and the hardware/audio
+  id list `-DSDRPP_SHIM_IDS=airspy;airspyhf;hackrf;rtlsdr;libusb-1.0;portaudio;rtaudio`
+  (the full list fails on `stubs_coreaudio`). `sdrpp` spawns `sdrpp_shim_server` as
+  a child process.
+- ftlc: `-DOPT_STATIC_MODULES=ON -DOPT_SHIM=ON -DOPT_FTLC=ON` with the default
+  `SDRPP_SHIM_IDS` (all hosted ids), then run `ftlc/build_ftlc.py`.
 
 ## General Notes
 * The build process can be lengthy due to the number of dependencies and modules.

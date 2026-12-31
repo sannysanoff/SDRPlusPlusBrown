@@ -1,6 +1,6 @@
 #include "radio_module.h"
 
-ConfigManager config;
+ConfigManager radio_config;
 
 std::map<DeemphasisMode, double> deempTaus = {
     { DEEMP_MODE_22US, 22e-6 },
@@ -28,9 +28,9 @@ const int RadioModule::SPECTRUM_BUF_SIZE;
 
 MOD_EXPORT void _INIT_() {
     json def = json({});
-    config.setPath(std::string(core::getRoot()) + "/radio_config.json");
-    config.load(def);
-    config.enableAutoSave();
+    radio_config.setPath(std::string(core::getRoot()) + "/radio_config.json");
+    radio_config.load(def);
+    radio_config.enableAutoSave();
 }
 
 MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
@@ -42,6 +42,6 @@ MOD_EXPORT void _DELETE_INSTANCE_(void* instance) {
 }
 
 MOD_EXPORT void _END_() {
-    config.disableAutoSave();
-    config.save();
+    radio_config.disableAutoSave();
+    radio_config.save();
 }

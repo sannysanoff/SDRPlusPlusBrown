@@ -65,4 +65,4 @@ void srv_vdsp_handle(uint32_t fn, BufRd& in, Buf& out) {
 
 static bool _load_wrap(void* h) { return srv_vdsp_load(h); }
 static void _handle_wrap(uint32_t fn, BufRd& in, Buf& out) { srv_vdsp_handle(fn, in, out); }
-const SvrLib srv_lib_vdsp = { LIB_VDSP, _load_wrap, _handle_wrap };
+const SvrLib srv_lib_vdsp = { SHIM_LIB_VDSP, _load_wrap, _handle_wrap };

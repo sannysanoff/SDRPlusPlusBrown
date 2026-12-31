@@ -120,7 +120,7 @@ namespace dsp {
 
         enum {
             DMS_FT8 = 11
-        } DecoderMSMode;
+        };
 
 #ifdef NEW_BUILTIN_MODE
 

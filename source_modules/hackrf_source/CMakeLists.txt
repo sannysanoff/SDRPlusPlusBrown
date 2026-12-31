@@ -20,11 +20,5 @@ elseif (ANDROID)
             ${SDR_KIT_ROOT}/${ANDROID_ABI}/lib/libhackrf.so
     )
 else (MSVC)
-    find_package(PkgConfig)
-
-    pkg_check_modules(LIBHACKRF REQUIRED libhackrf)
-
-    target_include_directories(hackrf_source PRIVATE ${LIBHACKRF_INCLUDE_DIRS})
-    target_link_directories(hackrf_source PRIVATE ${LIBHACKRF_LIBRARY_DIRS})
-    target_link_libraries(hackrf_source PRIVATE ${LIBHACKRF_LIBRARIES})
+    sdrpp_module_pkg(hackrf_source hackrf libhackrf)
 endif ()

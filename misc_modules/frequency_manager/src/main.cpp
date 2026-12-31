@@ -26,7 +26,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 std::unordered_map<int, std::string> demodModeList;
 std::unordered_map<std::string, int> demodModeListRev;

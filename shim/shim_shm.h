@@ -1,5 +1,5 @@
 // Shared-memory transport layout and single-producer/single-consumer byte
-// rings for the shlibs host.
+// rings for the shim build.
 //
 // Each direction has a fixed ring buffer in a shared mapping. Producers
 // publish the monotonic head byte counter; consumers publish the tail byte
@@ -12,26 +12,26 @@
 #include <stddef.h>
 #include <string.h>
 
-#define SHLIBS_SHM_MAGIC 0x53484D31u   /* "SHM1" */
-#define SHLIBS_SHM_VERSION 3u
-#define SHLIBS_SHM_PAGE 4096u
-#define SHLIBS_SHM_RING_BYTES (8u * 1024u * 1024u)
-#define SHLIBS_SHM_RING_MASK (SHLIBS_SHM_RING_BYTES - 1u)
-#define SHLIBS_SHM_C2S_OFF SHLIBS_SHM_PAGE
-#define SHLIBS_SHM_S2C_OFF (SHLIBS_SHM_PAGE + SHLIBS_SHM_RING_BYTES)
-#define SHLIBS_SHM_MAIN_BUF (32u * 1024u * 1024u)
-#define SHLIBS_SHM_MAIN_REQ_OFF (SHLIBS_SHM_S2C_OFF + SHLIBS_SHM_RING_BYTES)
-#define SHLIBS_SHM_MAIN_RSP_OFF (SHLIBS_SHM_MAIN_REQ_OFF + SHLIBS_SHM_MAIN_BUF)
-#define SHLIBS_SHM_TID_SLOTS 32u
-#define SHLIBS_SHM_TID_BUF (1u * 1024u * 1024u)
-#define SHLIBS_SHM_TID_REQ_OFF (SHLIBS_SHM_MAIN_RSP_OFF + SHLIBS_SHM_MAIN_BUF)
-#define SHLIBS_SHM_TID_RSP_OFF (SHLIBS_SHM_TID_REQ_OFF + SHLIBS_SHM_TID_SLOTS * SHLIBS_SHM_TID_BUF)
-#define SHLIBS_SHM_SIZE (SHLIBS_SHM_TID_RSP_OFF + SHLIBS_SHM_TID_SLOTS * SHLIBS_SHM_TID_BUF)
+#define SHIM_SHM_MAGIC 0x53484D31u   /* "SHM1" */
+#define SHIM_SHM_VERSION 3u
+#define SHIM_SHM_PAGE 4096u
+#define SHIM_SHM_RING_BYTES (8u * 1024u * 1024u)
+#define SHIM_SHM_RING_MASK (SHIM_SHM_RING_BYTES - 1u)
+#define SHIM_SHM_C2S_OFF SHIM_SHM_PAGE
+#define SHIM_SHM_S2C_OFF (SHIM_SHM_PAGE + SHIM_SHM_RING_BYTES)
+#define SHIM_SHM_MAIN_BUF (32u * 1024u * 1024u)
+#define SHIM_SHM_MAIN_REQ_OFF (SHIM_SHM_S2C_OFF + SHIM_SHM_RING_BYTES)
+#define SHIM_SHM_MAIN_RSP_OFF (SHIM_SHM_MAIN_REQ_OFF + SHIM_SHM_MAIN_BUF)
+#define SHIM_SHM_TID_SLOTS 32u
+#define SHIM_SHM_TID_BUF (1u * 1024u * 1024u)
+#define SHIM_SHM_TID_REQ_OFF (SHIM_SHM_MAIN_RSP_OFF + SHIM_SHM_MAIN_BUF)
+#define SHIM_SHM_TID_RSP_OFF (SHIM_SHM_TID_REQ_OFF + SHIM_SHM_TID_SLOTS * SHIM_SHM_TID_BUF)
+#define SHIM_SHM_SIZE (SHIM_SHM_TID_RSP_OFF + SHIM_SHM_TID_SLOTS * SHIM_SHM_TID_BUF)
 
 /* __ulock_wait2 / __ulock_wake operation for a shared 4-byte word:
  * UL_COMPARE_AND_WAIT_SHARED (3) | 0x1000000. This is what
  * os_sync_*_on_address/address_any pass for SHARED with size 4. */
-#define SHLIBS_SHM_ULOCK_SHARED_4 0x1000003u
+#define SHIM_SHM_ULOCK_SHARED_4 0x1000003u
 
 struct ShmRingHdr {
     uint32_t head;        /* bytes published by the producer */
@@ -74,11 +74,11 @@ struct ShmHdr {
     ShmRingHdr c2s;
     ShmRingHdr s2c;
     ShmMainMb main_mb;
-    ShmTidMb tid_mb[SHLIBS_SHM_TID_SLOTS];
+    ShmTidMb tid_mb[SHIM_SHM_TID_SLOTS];
 };
 
 static_assert(sizeof(ShmRingHdr) == 256, "ring header layout");
-static_assert(sizeof(ShmHdr) <= SHLIBS_SHM_PAGE, "shared header fits the first page");
+static_assert(sizeof(ShmHdr) <= SHIM_SHM_PAGE, "shared header fits the first page");
 
 typedef int (*ShmFutexWaitFn)(uint32_t* addr, uint32_t expected);
 typedef int (*ShmFutexWakeFn)(uint32_t* addr);
@@ -117,19 +117,19 @@ static inline void shm_ring_write(ShmRing* r, const void* src, size_t n, int not
     while (n) {
         uint32_t tail = __atomic_load_n(&h->tail, __ATOMIC_ACQUIRE);
         uint32_t used = head - tail;
-        uint32_t freeb = SHLIBS_SHM_RING_BYTES - used;
+        uint32_t freeb = SHIM_SHM_RING_BYTES - used;
         if (!freeb) {
             shm_ring_notify(r);
             __atomic_add_fetch(&h->wait_prod, 1, __ATOMIC_SEQ_CST);
             tail = __atomic_load_n(&h->tail, __ATOMIC_ACQUIRE);
             used = head - tail;
-            freeb = SHLIBS_SHM_RING_BYTES - used;
+            freeb = SHIM_SHM_RING_BYTES - used;
             if (!freeb) r->wait_fn(&h->tail, tail);
             __atomic_sub_fetch(&h->wait_prod, 1, __ATOMIC_SEQ_CST);
             continue;
         }
-        uint32_t off = head & SHLIBS_SHM_RING_MASK;
-        uint32_t c = SHLIBS_SHM_RING_BYTES - off;
+        uint32_t off = head & SHIM_SHM_RING_MASK;
+        uint32_t c = SHIM_SHM_RING_BYTES - off;
         if (c > freeb) c = freeb;
         if (c > n) c = (uint32_t)n;
         memcpy(r->data + off, p, c);
@@ -151,8 +151,8 @@ static inline size_t shm_ring_read_some(ShmRing* r, void* dst, size_t max) {
         uint32_t head = __atomic_load_n(&h->head, __ATOMIC_ACQUIRE);
         if (head != tail) {
             uint32_t avail = head - tail;
-            uint32_t off = tail & SHLIBS_SHM_RING_MASK;
-            uint32_t c = SHLIBS_SHM_RING_BYTES - off;
+            uint32_t off = tail & SHIM_SHM_RING_MASK;
+            uint32_t c = SHIM_SHM_RING_BYTES - off;
             if (c > avail) c = avail;
             if (c > max) c = (uint32_t)max;
             memcpy(p, r->data + off, c);

@@ -1,6 +1,6 @@
 // Server-side libusb: transfers are mirrored on the server; completions are
 // sent to the client's transfer callback via the callback channel.
-#include "../shlibs_ids.h"
+#include "../shim_ids.h"
 #include "server.h"
 #include <atomic>
 #include <condition_variable>
@@ -397,4 +397,4 @@ static void handle(uint32_t fn, BufRd& in, Buf& out) {
     }
 }
 
-const SvrLib srv_lib_libusb = {LIB_LIBUSB, load, handle};
+const SvrLib srv_lib_libusb = {SHIM_LIB_LIBUSB, load, handle};

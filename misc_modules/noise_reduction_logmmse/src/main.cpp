@@ -19,7 +19,7 @@
 
 using namespace ImGui;
 
-ConfigManager config;
+static ConfigManager config;
 
 
 SDRPP_MOD_INFO{

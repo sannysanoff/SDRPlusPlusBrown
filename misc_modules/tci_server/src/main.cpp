@@ -66,7 +66,7 @@ static const char* initStr = "2023/01/21 15:15:48 < protocol:esdr,1.6;\n"
                              "2023/01/21 15:15:48 < audio_samplerate:48000;\n";
 
 
-ConfigManager config;
+static ConfigManager config;
 std::atomic_bool moduleRunning;
 
 typedef struct

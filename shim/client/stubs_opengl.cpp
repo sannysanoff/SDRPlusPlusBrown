@@ -1,16 +1,16 @@
 // OpenGL client: all GL calls are recorded into a batch stream and replayed
 // on the shim server in one RPC per flush; calls that return values are
 // synchronous RPCs after flushing the pending batch.
-#include "../shlibs_proto.h"
-#include "../shlibs_ids.h"
-#include "shlibs_client_internal.h"
+#include "../shim_proto.h"
+#include "../shim_ids.h"
+#include "shim_client_internal.h"
 #include <OpenGL/gl.h>
 #include <dlfcn.h>
 #include <string.h>
 #include <string>
 #include <vector>
 
-namespace shlibs { void gl_flush(); }
+namespace shim { void gl_flush(); }
 
 namespace {
 
@@ -58,15 +58,15 @@ int pname_count(GLenum p) {
 }
 
 void sync_begin(uint32_t fn, Buf& a, Buf& r) {
-    shlibs::gl_flush();
-    shlibs::call(fn, a, r);
+    shim::gl_flush();
+    shim::call(fn, a, r);
 }
 
 std::string g_str1, g_str2;
 
 } // namespace
 
-namespace shlibs {
+namespace shim {
 void gl_flush() {
     if (g_batch.empty()) return;
     Buf a, r;

@@ -8,7 +8,7 @@
 
 typedef long CFIndex;
 typedef uint32_t CFStringEncoding;
-typedef struct __shlibs_cfstring* CFStringRef;
+typedef struct __shim_cfstring* CFStringRef;
 
 #define kCFStringEncodingUTF8 0x08000100u
 

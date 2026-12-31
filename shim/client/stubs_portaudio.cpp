@@ -1,7 +1,7 @@
 // Client-side PortAudio stub.
-#include "../shlibs_proto.h"
-#include "../shlibs_ids.h"
-#include "shlibs_client_internal.h"
+#include "../shim_proto.h"
+#include "../shim_ids.h"
+#include "shim_client_internal.h"
 #include <portaudio.h>
 #include <map>
 #include <mutex>
@@ -45,34 +45,34 @@ std::map<uint64_t, uint32_t> g_stream_cb;
 } // namespace
 
 extern "C" PaError Pa_Initialize(void) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNotInitialized;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNotInitialized;
     Buf a, r;
-    shlibs::call(FN_PA_INITIALIZE, a, r);
+    shim::call(FN_PA_INITIALIZE, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" PaError Pa_Terminate(void) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNotInitialized;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNotInitialized;
     Buf a, r;
-    shlibs::call(FN_PA_TERMINATE, a, r);
+    shim::call(FN_PA_TERMINATE, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" int Pa_GetDeviceCount(void) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return 0;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return 0;
     Buf a, r;
-    shlibs::call(FN_PA_GET_DEVICE_COUNT, a, r);
+    shim::call(FN_PA_GET_DEVICE_COUNT, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" const PaDeviceInfo* Pa_GetDeviceInfo(PaDeviceIndex device) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return nullptr;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return nullptr;
     Buf a, r;
     a.put<int32_t>((int32_t)device);
-    shlibs::call(FN_PA_GET_DEVICE_INFO, a, r);
+    shim::call(FN_PA_GET_DEVICE_INFO, a, r);
     BufRd rd(r.data(), r.size());
     uint8_t present = rd.get<uint8_t>();
     if (!present) return nullptr;
@@ -93,10 +93,10 @@ extern "C" const PaDeviceInfo* Pa_GetDeviceInfo(PaDeviceIndex device) {
 }
 
 extern "C" const PaHostApiInfo* Pa_GetHostApiInfo(int hostApi) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return nullptr;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return nullptr;
     Buf a, r;
     a.put<int32_t>(hostApi);
-    shlibs::call(FN_PA_GET_HOST_API_INFO, a, r);
+    shim::call(FN_PA_GET_HOST_API_INFO, a, r);
     BufRd rd(r.data(), r.size());
     uint8_t present = rd.get<uint8_t>();
     if (!present) return nullptr;
@@ -113,17 +113,17 @@ extern "C" const PaHostApiInfo* Pa_GetHostApiInfo(int hostApi) {
 }
 
 extern "C" PaDeviceIndex Pa_GetDefaultInputDevice(void) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNoDevice;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNoDevice;
     Buf a, r;
-    shlibs::call(FN_PA_GET_DEFAULT_INPUT_DEVICE, a, r);
+    shim::call(FN_PA_GET_DEFAULT_INPUT_DEVICE, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" PaDeviceIndex Pa_GetDefaultOutputDevice(void) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNoDevice;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNoDevice;
     Buf a, r;
-    shlibs::call(FN_PA_GET_DEFAULT_OUTPUT_DEVICE, a, r);
+    shim::call(FN_PA_GET_DEFAULT_OUTPUT_DEVICE, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
@@ -166,12 +166,12 @@ extern "C" const char* Pa_GetErrorText(PaError errorCode) {
 
 extern "C" PaError Pa_IsFormatSupported(const PaStreamParameters* inputParameters, const PaStreamParameters* outputParameters,
                                         double sampleRate) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNotInitialized;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNotInitialized;
     Buf a, r;
     put_params(a, inputParameters);
     put_params(a, outputParameters);
     a.put<double>(sampleRate);
-    shlibs::call(FN_PA_IS_FORMAT_SUPPORTED, a, r);
+    shim::call(FN_PA_IS_FORMAT_SUPPORTED, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
@@ -179,8 +179,8 @@ extern "C" PaError Pa_IsFormatSupported(const PaStreamParameters* inputParameter
 extern "C" PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters* inputParameters, const PaStreamParameters* outputParameters,
                                  double sampleRate, unsigned long framesPerBuffer, PaStreamFlags streamFlags, PaStreamCallback* streamCallback,
                                  void* userData) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNotInitialized;
-    uint32_t cb = shlibs::cb_alloc(CB_PA, (void*)streamCallback, userData);
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNotInitialized;
+    uint32_t cb = shim::cb_alloc(CB_PA, (void*)streamCallback, userData);
     Buf a, r;
     put_params(a, inputParameters);
     put_params(a, outputParameters);
@@ -188,7 +188,7 @@ extern "C" PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters* in
     a.put<uint64_t>((uint64_t)framesPerBuffer);
     a.put<uint64_t>((uint64_t)streamFlags);
     a.put<uint32_t>(cb);
-    shlibs::call(FN_PA_OPEN_STREAM, a, r);
+    shim::call(FN_PA_OPEN_STREAM, a, r);
     BufRd rd(r.data(), r.size());
     PaError ret = rd.get<int32_t>();
     uint64_t h = rd.get<uint64_t>();
@@ -202,8 +202,8 @@ extern "C" PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters* in
 
 extern "C" PaError Pa_OpenDefaultStream(PaStream** stream, int numInputChannels, int numOutputChannels, PaSampleFormat sampleFormat,
                                         double sampleRate, unsigned long framesPerBuffer, PaStreamCallback* streamCallback, void* userData) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNotInitialized;
-    uint32_t cb = shlibs::cb_alloc(CB_PA, (void*)streamCallback, userData);
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNotInitialized;
+    uint32_t cb = shim::cb_alloc(CB_PA, (void*)streamCallback, userData);
     Buf a, r;
     a.put<int32_t>(numInputChannels);
     a.put<int32_t>(numOutputChannels);
@@ -211,7 +211,7 @@ extern "C" PaError Pa_OpenDefaultStream(PaStream** stream, int numInputChannels,
     a.put<double>(sampleRate);
     a.put<uint64_t>((uint64_t)framesPerBuffer);
     a.put<uint32_t>(cb);
-    shlibs::call(FN_PA_OPEN_DEFAULT_STREAM, a, r);
+    shim::call(FN_PA_OPEN_DEFAULT_STREAM, a, r);
     BufRd rd(r.data(), r.size());
     PaError ret = rd.get<int32_t>();
     uint64_t h = rd.get<uint64_t>();
@@ -224,33 +224,33 @@ extern "C" PaError Pa_OpenDefaultStream(PaStream** stream, int numInputChannels,
 }
 
 extern "C" PaError Pa_StartStream(PaStream* stream) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNotInitialized;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNotInitialized;
     Buf a, r;
     a.put<uint64_t>(H(stream));
-    shlibs::call(FN_PA_START_STREAM, a, r);
+    shim::call(FN_PA_START_STREAM, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" PaError Pa_AbortStream(PaStream* stream) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNotInitialized;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNotInitialized;
     Buf a, r;
     a.put<uint64_t>(H(stream));
-    shlibs::call(FN_PA_ABORT_STREAM, a, r);
+    shim::call(FN_PA_ABORT_STREAM, a, r);
     BufRd rd(r.data(), r.size());
     return rd.get<int32_t>();
 }
 
 extern "C" PaError Pa_CloseStream(PaStream* stream) {
-    if (!shlibs::lib_ok(LIB_PORTAUDIO)) return paNotInitialized;
+    if (!shim::lib_ok(SHIM_LIB_PORTAUDIO)) return paNotInitialized;
     Buf a, r;
     a.put<uint64_t>(H(stream));
-    shlibs::call(FN_PA_CLOSE_STREAM, a, r);
+    shim::call(FN_PA_CLOSE_STREAM, a, r);
     {
         std::lock_guard<std::mutex> lk(g_stream_mu);
         auto it = g_stream_cb.find(H(stream));
         if (it != g_stream_cb.end()) {
-            shlibs::cb_free(it->second);
+            shim::cb_free(it->second);
             g_stream_cb.erase(it);
         }
     }

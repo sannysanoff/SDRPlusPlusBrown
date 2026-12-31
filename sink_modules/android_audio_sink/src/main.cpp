@@ -27,7 +27,7 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
 
 namespace backend {
     struct android_app* app = NULL;
@@ -687,7 +687,7 @@ MOD_EXPORT void _INIT_() {
     config.enableAutoSave();
 }
 
-MOD_EXPORT void* _CREATE_INSTANCE_(std::string name) {
+MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     AudioSinkModule* instance = new AudioSinkModule(name);
     return instance;
 }

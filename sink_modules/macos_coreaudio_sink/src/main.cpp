@@ -27,7 +27,10 @@ SDRPP_MOD_INFO{
     /* Max instances    */ 1
 };
 
-ConfigManager config;
+static ConfigManager config;
+static constexpr int CA_PACKER_FRAMES = 512;
+static constexpr int CA_PREFILL_FRAMES = 2 * CA_PACKER_FRAMES;
+static constexpr int CA_HIGH_WATER = 3 * CA_PACKER_FRAMES;
 
 class CoreAudioSink : SinkManager::Sink {
 public:
@@ -576,9 +579,11 @@ private:
         // Reset lock-free memory indexing positions ahead of execution
         writeIndex.store(0, std::memory_order_relaxed);
         readIndex.store(0, std::memory_order_relaxed);
+        primed = 0;
 
-        // Set packer buffer size to match audio unit buffer size
-        stereoPacker.setSampleCount(bufferFrameSize);
+        // Small packer blocks keep the jitter-buffer latency low while the
+        // render callback still gets a steady supply of samples.
+        stereoPacker.setSampleCount(CA_PACKER_FRAMES);
         stereoPacker.start();
         return true;
     }
@@ -674,6 +679,7 @@ private:
         }
         
         stereoPacker.stop();
+        primed = 0;
         if (useMic) {
             sigpath::sinkManager.defaultInputAudio.stop();
             sigpath::sinkManager.defaultInputAudio.setInput(nullptr);
@@ -729,11 +735,16 @@ private:
             return noErr;
         }
 
-        // 1. NON-BLOCKING PASS: Empty the blocking stereoPacker immediately into our atomic ring buffer
-        if (_this->stereoPacker.out.isDataReady()) {
+        // 1. NON-BLOCKING PASS: Move one blocking stereoPacker block into the
+        // atomic ring buffer, but only when the ring has room. This is the
+        // sink's flow control: without it an unpaced source fills the ring
+        // faster than the device drains it.
+        int w = _this->writeIndex.load(std::memory_order_acquire);
+        int r = _this->readIndex.load(std::memory_order_relaxed);
+        int avail_pre = (w >= r) ? (w - r) : (RING_BUFFER_SIZE - r + w);
+        if (_this->stereoPacker.out.isDataReady() && avail_pre < CA_HIGH_WATER) {
             int count = _this->stereoPacker.out.read();
             if (count > 0 && _this->stereoPacker.out.readBuf != nullptr) {
-                int w = _this->writeIndex.load(std::memory_order_relaxed);
                 for (int i = 0; i < count; i++) {
                     _this->ringBuffer[w] = _this->stereoPacker.out.readBuf[i];
                     w = (w + 1) % RING_BUFFER_SIZE;
@@ -744,10 +755,22 @@ private:
         }
 
         // 2. ATOMIC EVALUATION: Determine how many samples are safely available to play
-        int w = _this->writeIndex.load(std::memory_order_acquire);
-        int r = _this->readIndex.load(std::memory_order_relaxed);
-        
         int available = (w >= r) ? (w - r) : (RING_BUFFER_SIZE - r + w);
+
+        // Wait for two packer blocks before starting playback so normal
+        // production jitter never empties the ring at a block boundary.
+        if (!_this->primed) {
+            if (available >= CA_PREFILL_FRAMES) {
+                _this->primed = 1;
+            }
+            else {
+                _this->underflow = 1;
+                memset(left, 0, inNumberFrames * sizeof(float));
+                memset(right, 0, inNumberFrames * sizeof(float));
+                return noErr;
+            }
+        }
+
         int limit = std::min<int>((int)inNumberFrames, available);
 
         // 3. ZERO-LOCK READ: Extract samples directly from atomic slots to output hardware
@@ -761,6 +784,7 @@ private:
         // 4. UNDERFLOW RECOVERY: Fill missing audio segments with pure silence cushion
         if (limit < (int)inNumberFrames) {
             _this->underflow = 1;
+            _this->primed = 0;
             int remainder = inNumberFrames - limit;
             memset(left + limit, 0, remainder * sizeof(float));
             memset(right + limit, 0, remainder * sizeof(float));
@@ -970,6 +994,7 @@ private:
     int devId = -1;
     bool running = false;
     int underflow = 0; // 1 = small underflow, 2 = full underflow
+    int primed = 0;
     EventHandler<bool> playStateHandler;
 
     std::vector<AudioDevice> devices;
@@ -1023,7 +1048,7 @@ MOD_EXPORT void _INIT_() {
     config.enableAutoSave();
 }
 
-MOD_EXPORT void* _CREATE_INSTANCE_(std::string name) {
+MOD_EXPORT ModuleManager::Instance* _CREATE_INSTANCE_(std::string name) {
     CoreAudioSinkModule* instance = new CoreAudioSinkModule(name);
     return instance;
 }
